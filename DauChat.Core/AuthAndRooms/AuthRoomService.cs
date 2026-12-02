@@ -63,7 +63,24 @@ public sealed class AuthRoomService : IAuthRoomService
         => RequestAsync(PacketType.AssignRoleRequest, PacketType.AssignRoleResponse, new RoleRequest(userId, role), cancellationToken);
 
     public async Task<OperationResult<RoomDto>> CreateRoomAsync(RoomDto room, IReadOnlyList<string>? initialMemberIds = null, CancellationToken cancellationToken = default)
-        => await RequestAsync<RoomRequest, RoomDto>(PacketType.CreateRoomRequest, PacketType.CreateRoomResponse, new RoomRequest(room, initialMemberIds ?? Array.Empty<string>()), cancellationToken);
+    {
+        var members = (initialMemberIds ?? Array.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+        var ownerId = string.IsNullOrWhiteSpace(room.OwnerId) ? CurrentUser?.UserId : room.OwnerId;
+        if (!string.IsNullOrWhiteSpace(ownerId)) members.Add(ownerId);
+
+        if (room.RoomType == RoomType.StudyGroup && members.Count < 3)
+        {
+            return OperationResult<RoomDto>.Fail(
+                "Nhóm học tập cần tối thiểu 3 thành viên, bao gồm người tạo.",
+                "MINIMUM_MEMBERS_REQUIRED");
+        }
+
+        return await RequestAsync<RoomRequest, RoomDto>(
+            PacketType.CreateRoomRequest,
+            PacketType.CreateRoomResponse,
+            new RoomRequest(room, initialMemberIds ?? Array.Empty<string>()),
+            cancellationToken);
+    }
 
     public async Task<OperationResult<RoomDto>> UpdateRoomAsync(RoomDto room, CancellationToken cancellationToken = default)
     {

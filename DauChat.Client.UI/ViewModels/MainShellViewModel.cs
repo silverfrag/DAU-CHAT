@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -374,6 +375,7 @@ public sealed class MainShellViewModel : ObservableObject
                 OnPropertyChanged(nameof(RoomModalSubmitLabel));
                 OnPropertyChanged(nameof(IsRoomClassPickerEnabled));
                 OnPropertyChanged(nameof(IsStudentStudyGroupHintVisible));
+                NotifyRoomMemberSelectionStateChanged();
             }
         }
     }
@@ -385,10 +387,37 @@ public sealed class MainShellViewModel : ObservableObject
     public string RoomModalTitle => IsEditRoomMode ? "Chỉnh sửa phòng trò chuyện" : (IsStudent ? "Tạo nhóm học tập" : "Tạo phòng trò chuyện");
     public string RoomModalSubmitLabel => IsEditRoomMode ? "Lưu thay đổi" : (IsStudent ? "Tạo nhóm" : "Tạo phòng");
     public bool IsRoomClassPickerEnabled => !IsEditRoomMode && IsRoomCreatorLecturerOrAdmin;
+    public bool RequiresRoomMemberSelection => !IsEditRoomMode &&
+        (IsStudent || (IsRoomCreatorLecturerOrAdmin && SelectedRoomClassOption?.ClassId is null && SelectedRoomType == RoomType.StudyGroup));
+    public bool CanSubmitRoom => !RequiresRoomMemberSelection || SelectedRoomMemberCount >= 2;
+    public string RoomMemberSelectionSummary =>
+        $"Đã chọn {SelectedRoomMemberCount} / 2 thành viên khác. Nhóm cần tối thiểu 3 người, tính cả bạn.";
+    public int SelectedRoomMemberCount => RoomMemberCandidates.Count(candidate => candidate.IsSelected);
+    public ObservableCollection<SelectableAccountItem> RoomMemberCandidates { get; } = new();
     public string NewRoomName { get => _newRoomName; set => SetProperty(ref _newRoomName, value); }
     public string NewRoomDescription { get => _newRoomDescription; set => SetProperty(ref _newRoomDescription, value); }
-    public RoomType SelectedRoomType { get => _selectedRoomType; set => SetProperty(ref _selectedRoomType, value); }
-    public ClassOptionItem? SelectedRoomClassOption { get => _selectedRoomClassOption; set => SetProperty(ref _selectedRoomClassOption, value); }
+    public RoomType SelectedRoomType
+    {
+        get => _selectedRoomType;
+        set
+        {
+            if (SetProperty(ref _selectedRoomType, value))
+            {
+                NotifyRoomMemberSelectionStateChanged();
+            }
+        }
+    }
+    public ClassOptionItem? SelectedRoomClassOption
+    {
+        get => _selectedRoomClassOption;
+        set
+        {
+            if (SetProperty(ref _selectedRoomClassOption, value))
+            {
+                NotifyRoomMemberSelectionStateChanged();
+            }
+        }
+    }
 
     // Profile Modal Bindings
     public bool IsProfileOpen { get => _isProfileOpen; set => SetProperty(ref _isProfileOpen, value); }
@@ -854,10 +883,12 @@ public sealed class MainShellViewModel : ObservableObject
         NewRoomDescription = string.Empty;
         SelectedRoomType = IsRoomCreatorLecturerOrAdmin ? RoomType.ClassRoom : RoomType.StudyGroup;
         SelectedRoomClassOption = RoomClassOptions.FirstOrDefault();
+        LoadRoomMemberCandidates();
         OnPropertyChanged(nameof(RoomModalBadge));
         OnPropertyChanged(nameof(RoomModalTitle));
         OnPropertyChanged(nameof(RoomModalSubmitLabel));
         OnPropertyChanged(nameof(IsStudentStudyGroupHintVisible));
+        NotifyRoomMemberSelectionStateChanged();
         IsCreateRoomOpen = true;
     }
 
@@ -878,6 +909,58 @@ public sealed class MainShellViewModel : ObservableObject
         IsCreateRoomOpen = true;
     }
 
+    private void LoadRoomMemberCandidates()
+    {
+        foreach (var candidate in RoomMemberCandidates)
+        {
+            candidate.PropertyChanged -= OnRoomMemberCandidatePropertyChanged;
+        }
+        RoomMemberCandidates.Clear();
+
+        var currentUserId = ClientServiceHost.Current.AuthRoom.CurrentUser?.UserId;
+        foreach (var account in ClientServiceHost.Current.DemoStore.Accounts
+                     .Select(record => record.User)
+                     .Where(user => user.Status == AccountStatus.Active
+                         && user.Role != UserRole.Admin
+                         && user.UserId != currentUserId)
+                     .OrderBy(user => user.FullName, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var (background, foreground) = ClientServiceHost.Current.DemoStore.GetAvatarTone(account.UserId);
+            var candidate = new SelectableAccountItem
+            {
+                Account = new AccountItemModel
+                {
+                    RawUser = account,
+                    Initials = DemoDataStore.GetInitials(account.FullName),
+                    AvatarBgHex = background,
+                    AvatarFgHex = foreground
+                }
+            };
+            candidate.PropertyChanged += OnRoomMemberCandidatePropertyChanged;
+            RoomMemberCandidates.Add(candidate);
+        }
+
+        NotifyRoomMemberSelectionStateChanged();
+    }
+
+    private void OnRoomMemberCandidatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SelectableAccountItem.IsSelected))
+        {
+            OnPropertyChanged(nameof(SelectedRoomMemberCount));
+            OnPropertyChanged(nameof(RoomMemberSelectionSummary));
+            OnPropertyChanged(nameof(CanSubmitRoom));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private void NotifyRoomMemberSelectionStateChanged()
+    {
+        OnPropertyChanged(nameof(RequiresRoomMemberSelection));
+        OnPropertyChanged(nameof(CanSubmitRoom));
+        OnPropertyChanged(nameof(RoomMemberSelectionSummary));
+    }
+
     private async Task SubmitCreateRoomAsync()
     {
         var user = ClientServiceHost.Current.AuthRoom.CurrentUser;
@@ -885,6 +968,12 @@ public sealed class MainShellViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(NewRoomName))
         {
             ShowToast(IsRoomCreatorLecturerOrAdmin ? "Vui lòng nhập tên phòng trò chuyện." : "Vui lòng nhập tên nhóm học tập.");
+            return;
+        }
+
+        if (RequiresRoomMemberSelection && !CanSubmitRoom)
+        {
+            ShowToast("Hãy tích chọn ít nhất 2 thành viên khác; nhóm cần tối thiểu 3 người tính cả bạn.");
             return;
         }
 
@@ -919,20 +1008,26 @@ public sealed class MainShellViewModel : ObservableObject
                 ClassId = null,
                 OwnerId = user.UserId
             };
-            initialMembers = null;
+            initialMembers = RoomMemberCandidates
+                .Where(candidate => candidate.IsSelected)
+                .Select(candidate => candidate.UserId)
+                .ToArray();
         }
         else
         {
             var selectedCls = SelectedRoomClassOption?.RawClass;
+            var isStudyGroup = selectedCls is null && SelectedRoomType == RoomType.StudyGroup;
             newRoomDto = new RoomDto
             {
                 RoomName = NewRoomName.Trim(),
                 Description = NewRoomDescription.Trim(),
                 RoomType = selectedCls is not null ? RoomType.ClassRoom : SelectedRoomType,
                 ClassId = selectedCls?.ClassId,
-                OwnerId = selectedCls?.LecturerId ?? (user.Role == UserRole.GiangVien ? user.UserId : "u_gv_demo01")
+                OwnerId = isStudyGroup ? user.UserId : selectedCls?.LecturerId ?? (user.Role == UserRole.GiangVien ? user.UserId : "u_gv_demo01")
             };
-            initialMembers = selectedCls?.MemberIds;
+            initialMembers = isStudyGroup
+                ? RoomMemberCandidates.Where(candidate => candidate.IsSelected).Select(candidate => candidate.UserId).ToArray()
+                : selectedCls?.MemberIds;
         }
 
         var res = await ClientServiceHost.Current.AuthRoom.CreateRoomAsync(newRoomDto, initialMembers);

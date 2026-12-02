@@ -174,7 +174,46 @@ public sealed class MetadataRequestHandler
 
     private async Task<NetworkPacket> CreateRoomAsync(NetworkPacket p, CancellationToken ct)
     {
-        var r = Payload<RoomRequest>(p); if (r?.Room is null) return Error(p, PacketType.CreateRoomResponse, "Dữ liệu phòng không hợp lệ.", "VALIDATION_ERROR"); var room = r.Room; if (string.IsNullOrWhiteSpace(room.RoomId)) room.RoomId = Guid.NewGuid().ToString("N"); if (string.IsNullOrWhiteSpace(room.OwnerId)) room.OwnerId = p.SenderId; room.CreatedAtUtc = DateTime.UtcNow; await using var db = Open(); await using var tx = await db.BeginTransactionAsync(ct); await using var c = db.CreateCommand(); c.Transaction = (SqliteTransaction)tx; c.CommandText = "INSERT INTO Rooms(RoomId,RoomName,Description,RoomType,ClassId,OwnerId,CreatedAtUtc,LastActivityAtUtc) VALUES($id,$name,$description,$type,$class,$owner,$created,$last)"; AddRoom(c, room); await c.ExecuteNonQueryAsync(ct); foreach (var userId in r.InitialMemberIds.Append(room.OwnerId).Distinct(StringComparer.Ordinal)) await AddMemberAsync(db, (SqliteTransaction)tx, "RoomMembers", "RoomId", room.RoomId, userId, ct); await tx.CommitAsync(ct); room.MemberIds = r.InitialMemberIds.Append(room.OwnerId).Distinct(StringComparer.Ordinal).ToList(); return Success(p, PacketType.CreateRoomResponse, room);
+        var request = Payload<RoomRequest>(p);
+        if (request?.Room is null)
+        {
+            return Error(p, PacketType.CreateRoomResponse, "Dữ liệu phòng không hợp lệ.", "VALIDATION_ERROR");
+        }
+
+        var room = request.Room;
+        if (string.IsNullOrWhiteSpace(room.RoomId)) room.RoomId = Guid.NewGuid().ToString("N");
+        if (string.IsNullOrWhiteSpace(room.OwnerId)) room.OwnerId = p.SenderId;
+
+        var memberIds = request.InitialMemberIds
+            .Append(room.OwnerId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (room.RoomType == RoomType.StudyGroup && memberIds.Count < 3)
+        {
+            return Error(
+                p,
+                PacketType.CreateRoomResponse,
+                "Nhóm học tập cần tối thiểu 3 thành viên, bao gồm người tạo.",
+                "MINIMUM_MEMBERS_REQUIRED");
+        }
+
+        room.CreatedAtUtc = DateTime.UtcNow;
+        await using var db = Open();
+        await using var tx = await db.BeginTransactionAsync(ct);
+        await using var command = db.CreateCommand();
+        command.Transaction = (SqliteTransaction)tx;
+        command.CommandText = "INSERT INTO Rooms(RoomId,RoomName,Description,RoomType,ClassId,OwnerId,CreatedAtUtc,LastActivityAtUtc) VALUES($id,$name,$description,$type,$class,$owner,$created,$last)";
+        AddRoom(command, room);
+        await command.ExecuteNonQueryAsync(ct);
+
+        foreach (var userId in memberIds)
+        {
+            await AddMemberAsync(db, (SqliteTransaction)tx, "RoomMembers", "RoomId", room.RoomId, userId, ct);
+        }
+
+        await tx.CommitAsync(ct);
+        room.MemberIds = memberIds;
+        return Success(p, PacketType.CreateRoomResponse, room);
     }
 
     private async Task<NetworkPacket> UpdateRoomAsync(NetworkPacket p, CancellationToken ct)

@@ -503,9 +503,33 @@ internal sealed class DemoAuthRoomService : IAuthRoomService
             return Task.FromResult(OperationResult<RoomDto>.Fail("Tên phòng học không được để trống."));
         }
 
+        if (room.RoomType == RoomType.StudyGroup)
+        {
+            var selectedMembers = new HashSet<string>(initialMemberIds ?? Array.Empty<string>(), StringComparer.Ordinal);
+            if (CurrentUser is not null)
+            {
+                selectedMembers.Add(CurrentUser.UserId);
+            }
+            else if (!string.IsNullOrWhiteSpace(room.OwnerId))
+            {
+                selectedMembers.Add(room.OwnerId);
+            }
+
+            if (selectedMembers.Count < 3)
+            {
+                return Task.FromResult(OperationResult<RoomDto>.Fail(
+                    "Nhóm học tập cần tối thiểu 3 thành viên, bao gồm người tạo.",
+                    "MINIMUM_MEMBERS_REQUIRED"));
+            }
+        }
+
         var created = _store.MutateAndSave(() =>
         {
-            var members = new HashSet<string>(initialMemberIds ?? Array.Empty<string>());
+            var members = new HashSet<string>(initialMemberIds ?? Array.Empty<string>(), StringComparer.Ordinal);
+            if (room.RoomType == RoomType.StudyGroup && CurrentUser is not null)
+            {
+                members.Add(CurrentUser.UserId);
+            }
             if (!string.IsNullOrEmpty(room.OwnerId)) members.Add(room.OwnerId);
             if (CurrentUser is not null && CurrentUser.Role != UserRole.Admin)
             {
