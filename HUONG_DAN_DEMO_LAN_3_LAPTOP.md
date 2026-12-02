@@ -48,12 +48,13 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
      ```
 3. **Khởi chạy `DauChat.Server.exe`:**
    - Chạy bản đóng gói độc lập: `publish\DAU-Chat-Server-win-x64\DauChat.Server.exe` (không cần cài .NET 10) **hoặc** chạy `Run_DAU_Chat_Demo.bat` nếu clone repo.
-   - Trên màn hình console UTF-8 sẽ hiện lần lượt:
+   - Trên màn hình console UTF-8 sẽ hiện ngay dòng **`IPv4 LAN : 192.168.x.x`** cùng các trạng thái:
      - `[INIT          ] Metadata SQLite đã sẵn sàng (admin / Admin@123).`
      - `[HYBRID_HUB    ] Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL 24h) đang mở tại cổng 9051.`
-     - `[SOCKET        ] Socket Server đang lắng nghe tại 127.0.0.1:9050.`
+     - `[SOCKET        ] Socket Server đang lắng nghe tại 0.0.0.0:9050 (LAN + Localhost).`
      - `[READY         ] TV3 Metadata + TV5 Vault Handler đã đăng ký. Đang chờ kết nối từ Client...`
    - Nhật ký hoạt động được lưu liên tục theo ngày trong thư mục con `Data\Logs\server-YYYY-MM-DD.log` ngay cạnh file `DauChat.Server.exe`.
+   - *(Lưu ý: Không cần chỉnh sửa IP/Cổng trong tab Giám sát Server của Admin UI — Server `0.0.0.0:9050` & `9051` đã tự mở cho toàn mạng LAN.)*
 
 ---
 
@@ -65,8 +66,8 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
 2. **Cách 2 (Dành cho thành viên đã clone Git & cài .NET 10 SDK):**
    - Chạy `git pull origin main` rồi mở **`Run_DAU_Chat_Demo.bat`** (hoặc `dotnet run --project DauChat.Client.UI`).
 3. **Trỏ kết nối về Máy chủ LAN (Laptop 1) và Đăng nhập:**
-   - Tại màn hình Đăng nhập, nhấn nút **`[ Máy chủ TCP ]`** (nằm ở dòng cấu hình bên dưới).
-   - Nhập **Địa chỉ IP Máy chủ:** IPv4 của Laptop 1 (ví dụ `192.168.43.105`).
+   - Tại màn hình Đăng nhập của các Laptop Client (2, 3, 4), nhấn nút **`[ Máy chủ TCP ]`**.
+   - Nhập **Địa chỉ IP Máy chủ:** IPv4 LAN của Laptop 1 (chính là IPv4 vừa hiện trên cửa sổ `DauChat.Server.exe`, ví dụ `192.168.43.105`). *(Còn trên chính Laptop 1, có thể giữ `127.0.0.1` hoặc nhập IPv4 đó đều kết nối được.)*
    - Nhập **Cổng TCP:** **`9050`** *(ứng dụng tự động nối đồng thời cổng Hybrid Hub `9051`)*.
    - Nhập tài khoản / mật khẩu tương ứng ở Bảng Mục 2 và nhấn **Đăng nhập vào DAU Chat**.
 

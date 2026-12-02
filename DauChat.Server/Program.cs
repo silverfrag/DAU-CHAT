@@ -89,10 +89,43 @@ static string DescribePacket(NetworkPacket pkt)
     return $"Sender={pkt.SenderId} -> Target={target}{detail}";
 }
 
+static List<string> GetLocalLanIpv4Addresses()
+{
+    var ips = new List<string>();
+    try
+    {
+        foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up ||
+                ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+            {
+                continue;
+            }
+            foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+            {
+                if (ua.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                    !System.Net.IPAddress.IsLoopback(ua.Address))
+                {
+                    ips.Add(ua.Address.ToString());
+                }
+            }
+        }
+    }
+    catch { }
+    return ips;
+}
+
+var lanIps = GetLocalLanIpv4Addresses();
+var listenHost = System.Net.IPAddress.Any.ToString(); // 0.0.0.0 - Lắng nghe mọi card mạng LAN & localhost
+
 Console.WriteLine("============================================================");
 Console.WriteLine("  DAU CHAT SERVER - ĐH KIẾN TRÚC ĐÀ NẴNG (TEAM 5)");
 Console.WriteLine("============================================================");
-Console.WriteLine($"Cổng mặc định : {ProtocolConstants.DefaultServerHost}:{ProtocolConstants.DefaultServerPort}");
+Console.WriteLine($"Lắng nghe TCP : {listenHost}:{ProtocolConstants.DefaultServerPort} & {ProtocolConstants.DefaultServerPort + 1} (LAN + Localhost)");
+if (lanIps.Count > 0)
+{
+    Console.WriteLine($"IPv4 LAN      : {string.Join(" | ", lanIps)}  <-- Nhập IP này ở [Máy chủ TCP] trên Client khác");
+}
 Console.WriteLine($"Chunk size    : {ProtocolConstants.DefaultFileChunkSizeBytes / 1024} KB");
 Console.WriteLine($"Tệp nhật ký   : {logFilePath}");
 Console.WriteLine();
@@ -171,9 +204,9 @@ IAuthRoomService authRoomService = new AuthRoomService(networkService);
 WriteServerLog("INIT", "Metadata SQLite đã sẵn sàng (admin / Admin@123).");
 try
 {
-    var serverResult = await networkService.StartServerAsync(ProtocolConstants.DefaultServerHost, ProtocolConstants.DefaultServerPort);
+    var serverResult = await networkService.StartServerAsync(listenHost, ProtocolConstants.DefaultServerPort);
     WriteServerLog("SOCKET", serverResult.Success
-        ? $"Socket Server đang lắng nghe tại {ProtocolConstants.DefaultServerHost}:{ProtocolConstants.DefaultServerPort}."
+        ? $"Socket Server đang lắng nghe tại {listenHost}:{ProtocolConstants.DefaultServerPort} (LAN + Localhost)."
         : $"Socket Server chưa khởi động: {serverResult.Message}");
 }
 catch (NotImplementedException)
