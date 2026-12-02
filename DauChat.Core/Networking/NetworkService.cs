@@ -319,15 +319,45 @@ public class NetworkService : INetworkService, IAsyncDisposable
                 Interlocked.Increment(ref _totalPacketsReceived);
                 Interlocked.Add(ref _totalBytesReceived, packet.ToFramedBytes().Length);
 
-                if (packet.Type == PacketType.LoginRequest && !string.IsNullOrEmpty(packet.SenderId))
+                // Tự động gắn định danh UserId khi Client xác thực qua LoginRequest HOẶC Connect có UserId thật (BIND_SESSION)
+                var hasRealSender = !string.IsNullOrWhiteSpace(packet.SenderId)
+                                    && !packet.SenderId.StartsWith("UI_", StringComparison.OrdinalIgnoreCase)
+                                    && !string.Equals(packet.SenderId, "SERVER", StringComparison.OrdinalIgnoreCase);
+
+                bool shouldBindFromConnect = packet.Type == PacketType.Connect && hasRealSender;
+                bool shouldBindLatePacket = session.UserId == null && hasRealSender
+                    && packet.Type is PacketType.PresenceBroadcast or PacketType.DirectMessage or PacketType.GroupMessage or PacketType.Heartbeat;
+
+                if ((packet.Type == PacketType.LoginRequest && !string.IsNullOrEmpty(packet.SenderId))
+                    || shouldBindFromConnect
+                    || shouldBindLatePacket)
                 {
+                    var prevUserId = session.UserId;
                     session.UserId = packet.SenderId;
+                    if (TryExtractUsername(packet.PayloadJson) is { } uname && !string.IsNullOrWhiteSpace(uname))
+                    {
+                        session.Username = uname;
+                    }
                     _sessions[session.UserId] = session;
-                    UserPresenceChanged?.Invoke(this, (session.UserId, PresenceStatus.Online));
-                    AddLog("LOGIN", $"User {session.UserId} đã Online.", session.UserId, session.RemoteIp);
+
+                    if (!string.Equals(prevUserId, session.UserId, StringComparison.Ordinal))
+                    {
+                        UserPresenceChanged?.Invoke(this, (session.UserId, PresenceStatus.Online));
+                        AddLog("LOGIN", $"User {session.UserId} đã Online.", session.UserId, session.RemoteIp);
+                    }
 
                     // XẢ TIN NHẮN ĐANG CHỜ
                     await FlushPendingQueueAsync(session.UserId, session, ct);
+                }
+
+                if (packet.Type == PacketType.Disconnect && session.UserId != null)
+                {
+                    var uid = session.UserId;
+                    session.UserId = null;
+                    _sessions.TryRemove(uid, out _);
+                    UserPresenceChanged?.Invoke(this, (uid, PresenceStatus.Offline));
+                    AddLog("DISCONNECT", $"User {uid} đã ngắt kết nối.", uid, session.RemoteIp);
+                    break;
                 }
 
                 if (packet.Type == PacketType.Heartbeat)
@@ -351,11 +381,40 @@ public class NetworkService : INetworkService, IAsyncDisposable
 
             if (session.UserId != null)
             {
-                _sessions.TryRemove(session.UserId, out _);
-                UserPresenceChanged?.Invoke(this, (session.UserId, PresenceStatus.Offline));
+                var remaining = _sessions.Values.FirstOrDefault(s =>
+                    s.SessionId != session.SessionId
+                    && string.Equals(s.UserId, session.UserId, StringComparison.Ordinal)
+                    && s.IsConnected);
+
+                if (remaining is not null)
+                {
+                    _sessions[session.UserId] = remaining;
+                }
+                else
+                {
+                    _sessions.TryRemove(session.UserId, out _);
+                    UserPresenceChanged?.Invoke(this, (session.UserId, PresenceStatus.Offline));
+                }
+
                 AddLog("DISCONNECT", $"User {session.UserId} đã ngắt kết nối.", session.UserId, session.RemoteIp);
             }
         }
+    }
+
+    private static string? TryExtractUsername(string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("username", out var u1)) return u1.GetString();
+                if (doc.RootElement.TryGetProperty("Username", out var u2)) return u2.GetString();
+            }
+        }
+        catch { }
+        return null;
     }
 
     /// <summary>
@@ -400,11 +459,27 @@ public class NetworkService : INetworkService, IAsyncDisposable
 
     public async Task<OperationResult> SendToUserAsync(string targetUserId, NetworkPacket packet, CancellationToken cancellationToken = default)
     {
-        if (_sessions.TryGetValue(targetUserId, out var session) && session.IsConnected)
+        var activeSessions = _sessions.Values
+            .Where(s => string.Equals(s.UserId, targetUserId, StringComparison.Ordinal) && s.IsConnected)
+            .DistinctBy(s => s.SessionId)
+            .ToList();
+
+        if (activeSessions.Count > 0)
         {
-            await session.SendAsync(packet, cancellationToken);
-            Interlocked.Increment(ref _totalPacketsSent);
-            Interlocked.Add(ref _totalBytesSent, packet.ToFramedBytes().Length);
+            int frameLen = packet.ToFramedBytes().Length;
+            foreach (var session in activeSessions)
+            {
+                try
+                {
+                    await session.SendAsync(packet, cancellationToken);
+                    Interlocked.Increment(ref _totalPacketsSent);
+                    Interlocked.Add(ref _totalBytesSent, frameLen);
+                }
+                catch
+                {
+                    // Bỏ qua phiên vừa đóng đột ngột
+                }
+            }
             return OperationResult.Ok();
         }
 

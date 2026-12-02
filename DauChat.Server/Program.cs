@@ -162,7 +162,7 @@ static (string Stream, string Severity, string Actor, string IpEndPoint) Classif
         stream = "SecurityAudit";
     }
     else if (upperCat.StartsWith("HYBRID_T", StringComparison.Ordinal) ||
-             upperCat is "HYBRID_HOTCACHE" or "HYBRID_MISS" or "HOTCACHE_SKIP" or "ZALO_SYNC" or "FILE_SEND" or "PENDING_RELAY" ||
+             upperCat is "HYBRID_HOTCACHE" or "HYBRID_MISS" or "HOTCACHE_SKIP" or "ZALO_SYNC" or "FILE_SEND" or "PENDING_RELAY" or "DIRECT_RELAY" or "GROUP_RELAY" ||
              upperCat.StartsWith("PKT:DIRECTMESSAGE", StringComparison.Ordinal) ||
              upperCat.StartsWith("PKT:GROUPMESSAGE", StringComparison.Ordinal) ||
              upperCat.StartsWith("PKT:PINANNOUNCEMENT", StringComparison.Ordinal) ||
@@ -329,6 +329,18 @@ static string DescribePacket(NetworkPacket pkt)
                     }
                     detail = $" | {act.GetString()}: {detText}";
                 }
+                else if ((root.TryGetProperty("message", out var nestedMsg) || root.TryGetProperty("Message", out nestedMsg)) && nestedMsg.ValueKind == JsonValueKind.Object)
+                {
+                    if ((nestedMsg.TryGetProperty("AttachmentFileName", out var afn) || nestedMsg.TryGetProperty("attachmentFileName", out afn)) && !string.IsNullOrWhiteSpace(afn.GetString()))
+                    {
+                        detail = $" | Tệp đính kèm=\"{afn.GetString()}\"";
+                    }
+                    else if (nestedMsg.TryGetProperty("Content", out var ncnt) || nestedMsg.TryGetProperty("content", out ncnt))
+                    {
+                        var ntext = ncnt.GetString() ?? string.Empty;
+                        detail = $" | Nội dung=[ĐÃ ẨN BẢO MẬT, {ntext.Length} ký tự]";
+                    }
+                }
                 else if (root.TryGetProperty("Content", out var cnt))
                 {
                     var text = cnt.GetString() ?? string.Empty;
@@ -440,11 +452,118 @@ networkService.ConnectionLogAdded += (_, log) =>
 
 networkService.PacketReceived += (_, pkt) =>
 {
-    if (pkt.Type is PacketType.ConnectionLogsRequest or PacketType.ServerStatsRequest or PacketType.ConnectedClientsRequest)
+    if (pkt.Type == PacketType.ServerStatsRequest)
     {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var stats = await networkService.GetServerStatsAsync();
+                var resp = NetworkPacket.Create(PacketType.ServerStatsResponse, "SERVER", stats, pkt.SenderId, pkt.PacketId);
+                await networkService.SendToUserAsync(pkt.SenderId, resp);
+            }
+            catch { }
+        });
         return;
     }
+
+    if (pkt.Type == PacketType.ConnectedClientsRequest)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var clients = await networkService.GetConnectedClientsAsync();
+                var resp = NetworkPacket.Create(PacketType.ConnectedClientsResponse, "SERVER", clients, pkt.SenderId, pkt.PacketId);
+                await networkService.SendToUserAsync(pkt.SenderId, resp);
+            }
+            catch { }
+        });
+        return;
+    }
+
+    if (pkt.Type == PacketType.ConnectionLogsRequest)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var logs = await networkService.GetConnectionLogsAsync(50);
+                var resp = NetworkPacket.Create(PacketType.ConnectionLogsResponse, "SERVER", logs, pkt.SenderId, pkt.PacketId);
+                await networkService.SendToUserAsync(pkt.SenderId, resp);
+            }
+            catch { }
+        });
+        return;
+    }
+
     WriteServerLog($"PKT:{pkt.Type}", DescribePacket(pkt));
+
+    // Chuyển tiếp (Relay) tin nhắn 1-1 / Phòng chat trực tiếp qua TCP cổng 9050 (RAM-to-RAM hoặc PendingQueue nếu Offline)
+    if (pkt.Type is PacketType.DirectMessage or PacketType.GroupMessage or PacketType.PinAnnouncementBroadcast
+        && !string.IsNullOrWhiteSpace(pkt.PayloadJson))
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(pkt.PayloadJson);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return;
+                if (!root.TryGetProperty("message", out JsonElement _) && !root.TryGetProperty("Message", out JsonElement _)) return;
+
+                var targets = new HashSet<string>(StringComparer.Ordinal);
+                if (pkt.Type == PacketType.DirectMessage)
+                {
+                    if (!string.IsNullOrWhiteSpace(pkt.TargetId) && pkt.TargetId != "SERVER")
+                    {
+                        targets.Add(pkt.TargetId);
+                    }
+                    if (!string.IsNullOrWhiteSpace(pkt.SenderId) && pkt.SenderId != "SERVER")
+                    {
+                        targets.Add(pkt.SenderId);
+                    }
+                }
+                else if (root.TryGetProperty("recipientIds", out var rArr) || root.TryGetProperty("RecipientIds", out rArr))
+                {
+                    if (rArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in rArr.EnumerateArray())
+                        {
+                            var rid = el.GetString();
+                            if (!string.IsNullOrWhiteSpace(rid) && rid != "SERVER")
+                            {
+                                targets.Add(rid);
+                            }
+                        }
+                    }
+                }
+
+                if (targets.Count > 0)
+                {
+                    var forwardPkt = new NetworkPacket
+                    {
+                        Type = pkt.Type,
+                        SenderId = pkt.SenderId,
+                        TargetId = pkt.TargetId,
+                        CorrelationId = pkt.CorrelationId,
+                        TimestampUtc = DateTime.UtcNow,
+                        TtlSeconds = pkt.TtlSeconds,
+                        RequiresAck = false,
+                        PayloadJson = pkt.PayloadJson
+                    };
+                    await networkService.BroadcastToUsersAsync(targets, forwardPkt);
+                    WriteServerLog(
+                        pkt.Type == PacketType.DirectMessage ? "DIRECT_RELAY" : "GROUP_RELAY",
+                        $"Sender={pkt.SenderId} -> Targets={targets.Count} ({pkt.Type})");
+                }
+            }
+            catch
+            {
+                // Bỏ qua lỗi phân tích payload relay
+            }
+        });
+    }
 };
 
 // Kênh Hybrid Sync 2 tầng (Zalo-Style Merge + Peer-Relay + Hot-Cache + SysAdmin Log Center) trên cổng 9051

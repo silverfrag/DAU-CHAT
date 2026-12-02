@@ -1236,6 +1236,90 @@ internal sealed class DemoDataStore
         return (addedMessages, addedFiles);
     }
 
+    public bool IngestRelayedMessage(MessageDto msg, string? currentUserId)
+    {
+        if (string.IsNullOrWhiteSpace(msg.MessageId)) return false;
+
+        var convKey = msg.IsRoomMessage
+            ? (msg.RoomId ?? msg.ConversationId)
+            : GetDirectConversationKey(msg.SenderId, msg.ReceiverId ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(convKey)) return false;
+
+        bool inserted = false;
+        ExternalSyncDiff? diff = null;
+
+        WithCrossProcessMutex(() =>
+        {
+            lock (SyncRoot)
+            {
+                var snap = ReadSnapshotLocked();
+                if (snap is not null && snap.SchemaVersion == CurrentSchemaVersion && snap.Revision > _appliedRevision)
+                {
+                    ApplySnapshotLocked(snap);
+                    CaptureBaselineLocked();
+                }
+
+                if (!MessagesByConversation.TryGetValue(convKey, out var list))
+                {
+                    list = new List<MessageDto>();
+                    MessagesByConversation[convKey] = list;
+                }
+
+                if (list.Any(m => m.MessageId == msg.MessageId))
+                {
+                    return;
+                }
+
+                msg.ConversationId = convKey;
+                msg.LocalFilePath = FindExistingLocalFilePathLocked(msg.AttachmentFileId, msg.AttachmentFileName, currentUserId);
+                list.Add(msg);
+                list.Sort((a, b) => a.ServerTimestampUtc.CompareTo(b.ServerTimestampUtc));
+
+                if (msg.IsRoomMessage)
+                {
+                    var room = Rooms.FirstOrDefault(r => r.RoomId == convKey);
+                    if (room is not null) room.LastActivityAtUtc = msg.ServerTimestampUtc;
+                }
+
+                if (!string.IsNullOrEmpty(currentUserId) && !string.Equals(msg.SenderId, currentUserId, StringComparison.Ordinal))
+                {
+                    var unreadKey = msg.IsRoomMessage ? convKey : msg.SenderId;
+                    UnreadByConversation[unreadKey] = UnreadByConversation.GetValueOrDefault(unreadKey, 0) + 1;
+                }
+
+                TotalPacketsReceived++;
+                TotalBytesReceived += Math.Max(128, (msg.Content?.Length ?? 0) + 160);
+
+                var nextSnap = BuildSnapshotLocked(_appliedRevision + 1);
+                WriteSnapshotAtomicLocked(nextSnap);
+                _appliedRevision = nextSnap.Revision;
+                CaptureBaselineLocked();
+                inserted = true;
+
+                diff = new ExternalSyncDiff
+                {
+                    HasChanges = true,
+                    NewMessages = new List<MessageDto> { msg }
+                };
+            }
+        });
+
+        if (inserted && diff is not null)
+        {
+            var d = Application.Current?.Dispatcher;
+            if (d is not null && !d.CheckAccess())
+            {
+                d.InvokeAsync(() => ExternalSyncApplied?.Invoke(diff));
+            }
+            else
+            {
+                ExternalSyncApplied?.Invoke(diff);
+            }
+        }
+
+        return inserted;
+    }
+
     public List<string> GetAvailableLocalSha256s()
     {
         lock (SyncRoot)

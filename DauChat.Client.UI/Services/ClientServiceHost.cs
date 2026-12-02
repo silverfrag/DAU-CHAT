@@ -16,7 +16,7 @@ internal sealed class ClientServiceHost
         DemoStore = new DemoDataStore();
         DemoNetwork = new DemoNetworkService(DemoStore);
         DemoAuthRoom = new DemoAuthRoomService(DemoStore, DemoNetwork);
-        DemoMessaging = new DemoMessagingService(DemoStore, () => DemoAuthRoom.CurrentUser);
+        DemoMessaging = new DemoMessagingService(DemoStore, () => DemoAuthRoom.CurrentUser, DemoNetwork);
         DemoFileStorage = new DemoFileStorageService(DemoStore);
 
         Network = DemoNetwork;

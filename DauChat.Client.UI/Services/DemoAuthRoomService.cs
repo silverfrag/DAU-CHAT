@@ -203,9 +203,8 @@ internal sealed class DemoAuthRoomService : IAuthRoomService
         });
 
         CurrentUser = null;
+        _network.SetCurrentUser(null);
         await _network.DisconnectAsync(cancellationToken);
-        _network.EmitConnectionLog(log);
-        _network.EmitPresence(userId, PresenceStatus.Offline);
         CurrentUserChanged?.Invoke(this, null);
         return OperationResult.Ok("Đã đăng xuất");
     }

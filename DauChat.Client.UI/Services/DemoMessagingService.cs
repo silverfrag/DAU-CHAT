@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using DauChat.Shared.Constants;
 using DauChat.Shared.Enums;
 using DauChat.Shared.Interfaces;
@@ -9,14 +10,26 @@ namespace DauChat.Client.UI.Services;
 
 internal sealed class DemoMessagingService : IMessagingService
 {
+    private static readonly JsonSerializerOptions RelayJsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     private readonly DemoDataStore _store;
     private readonly Func<UserDto?> _getCurrentUser;
+    private readonly DemoNetworkService? _network;
     private readonly HashSet<string> _seenMessageIds = new();
 
-    public DemoMessagingService(DemoDataStore store, Func<UserDto?> getCurrentUser)
+    public DemoMessagingService(DemoDataStore store, Func<UserDto?> getCurrentUser, DemoNetworkService? network = null)
     {
         _store = store;
         _getCurrentUser = getCurrentUser;
+        _network = network;
+
+        if (_network is not null)
+        {
+            _network.PacketReceived += OnNetworkPacketReceived;
+        }
 
         lock (_store.SyncRoot)
         {
@@ -33,7 +46,7 @@ internal sealed class DemoMessagingService : IMessagingService
 
             foreach (var msg in diff.NewMessages)
             {
-                if (!_seenMessageIds.Add(msg.MessageId)) continue;
+                if (!TryMarkSeen(msg.MessageId)) continue;
 
                 if (msg.IsRoomMessage)
                 {
@@ -194,7 +207,7 @@ internal sealed class DemoMessagingService : IMessagingService
                 _store.MessagesByConversation[key] = list;
             }
             list.Add(created);
-            _seenMessageIds.Add(created.MessageId);
+            TryMarkSeen(created.MessageId);
 
             var payloadBytes = Math.Max(128, Encoding.UTF8.GetByteCount(content) + 160);
             _store.TotalPacketsSent++;
@@ -206,7 +219,8 @@ internal sealed class DemoMessagingService : IMessagingService
         });
 
         DirectMessageReceived?.Invoke(this, msg);
-        ClientServiceHost.Current.DemoNetwork.EmitUiActivity("DIRECT_MSG", $"Nhắn 1-1 tới {receiverId}: \"{Truncate(content)}\"", targetId: receiverId, type: PacketType.DirectMessage);
+        var net = _network ?? ClientServiceHost.Current.DemoNetwork;
+        _ = net.RelayMessageOver9050Async(PacketType.DirectMessage, msg);
         return Task.FromResult(OperationResult<MessageDto>.Ok(msg));
     }
 
@@ -366,7 +380,7 @@ internal sealed class DemoMessagingService : IMessagingService
             }
             list.Add(created);
             if (room is not null) room.LastActivityAtUtc = now;
-            _seenMessageIds.Add(created.MessageId);
+            TryMarkSeen(created.MessageId);
 
             var recipientCount = Math.Max(1, (room?.MemberIds.Count ?? 2) - 1);
             var payloadBytes = Math.Max(128, Encoding.UTF8.GetByteCount(content) + 160);
@@ -379,7 +393,13 @@ internal sealed class DemoMessagingService : IMessagingService
         });
 
         RoomMessageReceived?.Invoke(this, msg);
-        ClientServiceHost.Current.DemoNetwork.EmitUiActivity("GROUP_MSG", $"Nhắn phòng {roomId}: \"{Truncate(content)}\"", targetId: roomId, type: PacketType.GroupMessage);
+        IReadOnlyList<string>? recipientIds;
+        lock (_store.SyncRoot)
+        {
+            recipientIds = _store.Rooms.FirstOrDefault(r => r.RoomId == roomId)?.MemberIds.ToList();
+        }
+        var net = _network ?? ClientServiceHost.Current.DemoNetwork;
+        _ = net.RelayMessageOver9050Async(PacketType.GroupMessage, msg, recipientIds);
         return Task.FromResult(OperationResult<MessageDto>.Ok(msg));
     }
 
@@ -596,7 +616,7 @@ internal sealed class DemoMessagingService : IMessagingService
     {
         var appended = _store.MutateAndSave(() =>
         {
-            if (!_seenMessageIds.Add(message.MessageId)) return false;
+            if (!TryMarkSeen(message.MessageId)) return false;
             if (!_store.MessagesByConversation.TryGetValue(message.ConversationId, out var list))
             {
                 list = new List<MessageDto>();
@@ -608,6 +628,89 @@ internal sealed class DemoMessagingService : IMessagingService
         return Task.FromResult(appended);
     }
 
+    private bool TryMarkSeen(string messageId)
+    {
+        lock (_seenMessageIds)
+        {
+            return _seenMessageIds.Add(messageId);
+        }
+    }
+
     public Task ProcessIncomingPacketAsync(string currentUserId, NetworkPacket packet, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
+
+    private void OnNetworkPacketReceived(object? sender, NetworkPacket packet)
+    {
+        if (packet.Type is not (PacketType.DirectMessage or PacketType.GroupMessage) ||
+            string.IsNullOrWhiteSpace(packet.PayloadJson))
+        {
+            return;
+        }
+
+        var currentUser = _getCurrentUser();
+        if (currentUser is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(packet.PayloadJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
+
+            if (!doc.RootElement.TryGetProperty("message", out var msgEl) &&
+                !doc.RootElement.TryGetProperty("Message", out msgEl))
+            {
+                return;
+            }
+
+            var msg = JsonSerializer.Deserialize<MessageDto>(msgEl.GetRawText(), RelayJsonOpts);
+            if (msg is null || string.IsNullOrWhiteSpace(msg.MessageId)) return;
+
+            bool newlyAdded;
+            if (!TryMarkSeen(msg.MessageId))
+            {
+                return;
+            }
+
+            newlyAdded = _store.IngestRelayedMessage(msg, currentUser.UserId);
+            if (!newlyAdded) return;
+
+            if (msg.IsRoomMessage)
+            {
+                bool canSeeRoom;
+                DateTime cutoff;
+                lock (_store.SyncRoot)
+                {
+                    var room = _store.Rooms.FirstOrDefault(r => r.RoomId == (msg.RoomId ?? msg.ConversationId));
+                    canSeeRoom = room is not null && (room.MemberIds.Contains(currentUser.UserId) || currentUser.Role == UserRole.Admin);
+                    cutoff = _store.GetClearedCutoffUtc(currentUser.UserId, msg.RoomId ?? msg.ConversationId);
+                }
+
+                if (canSeeRoom && msg.ServerTimestampUtc > cutoff)
+                {
+                    RoomMessageReceived?.Invoke(this, msg);
+                }
+            }
+            else if (msg.SenderId == currentUser.UserId || msg.ReceiverId == currentUser.UserId)
+            {
+                var partnerId = msg.SenderId == currentUser.UserId ? (msg.ReceiverId ?? string.Empty) : msg.SenderId;
+                var dmKey = DemoDataStore.GetDirectConversationKey(currentUser.UserId, partnerId);
+                DateTime cutoff;
+                lock (_store.SyncRoot)
+                {
+                    cutoff = _store.GetClearedCutoffUtc(currentUser.UserId, dmKey);
+                }
+
+                if (msg.ServerTimestampUtc > cutoff)
+                {
+                    DirectMessageReceived?.Invoke(this, msg);
+                }
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu gói tin không phải envelope MessageDto
+        }
+    }
 }
