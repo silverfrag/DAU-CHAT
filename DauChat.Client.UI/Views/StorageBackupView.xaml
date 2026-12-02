@@ -211,7 +211,7 @@
                                     </StackPanel>
                                 </StackPanel>
 
-                                <TextBlock Text="Lịch sử chat &amp; danh mục tệp tự động Hợp nhất (Merge) theo tài khoản giữa nhiều laptop. Tệp đính kèm ưu tiên truyền dây chuyền từ thiết bị Online (Tầng 1) hoặc bộ đệm Hot-Cache TTL 24h (Tầng 2) — không cần tệp .ZIP thủ công."
+                                <TextBlock Text="Lịch sử chat &amp; danh mục tệp tự động Hợp nhất (Merge) theo tài khoản giữa nhiều laptop. Tệp đính kèm ưu tiên truyền dây chuyền từ thiết bị Online (Tầng 1) hoặc bộ đệm Hot-Cache TTL 7 ngày (tối đa 100 MB/tệp, 300 MB/tài khoản, 2 GB Server, dọn định kỳ tự động) — không cần tệp .ZIP thủ công."
                                            FontSize="12"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextWrapping="Wrap"

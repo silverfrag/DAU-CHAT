@@ -9,12 +9,12 @@
 ## 1. MÔ HÌNH MẠNG LAN AN TOÀN KHI DEMO / BẢO VỆ
 
 > [!WARNING]
-> **TRÁNH BẪY WI-FI CÔNG CỘNG ("AP Isolation"):**  
-> Không sử dụng Wi-Fi công cộng của trường hoặc quán cafe để kết nối các laptop với nhau vì Access Point thường bật *Client/AP Isolation*, khiến các laptop không ping hoặc kết nối TCP sang nhau được.
+> **TRÁNH BẪY CÁCH LY THIẾT BỊ ("AP / Client Isolation"):**  
+> Không sử dụng Wi-Fi công cộng của trường/quán cafe — và lưu ý một số **iPhone Personal Hotspot** mặc định bật cách ly giữa các máy kết nối (`172.20.10.x`). Trước khi demo, hãy thử gõ `ping <IP_Laptop1>` trên Laptop 2; nếu không ping được dù đã mở Firewall, hãy chuyển sang phương án ổn định nhất bên dưới!
 
-### Cách kết nối ổn định 100%:
-- Dùng **1 điện thoại bật Điểm phát sóng cá nhân (Mobile Hotspot)** hoặc 1 bộ phát Wi-Fi cục bộ (không cần bật 4G/Internet, chỉ cần cấp chung dải IP LAN như `192.168.43.x` / `172.20.10.x`).
-- Kết nối cả **3–4 laptop** vào cùng mạng Wi-Fi này (Laptop 1 đóng vai Máy chủ Server + Admin/Client).
+### Cách kết nối ổn định 100% (Ưu tiên theo thứ tự):
+1. **Cách tốt nhất — Bật "Mobile Hotspot" ngay trên Laptop 1 (Windows):** Settings → Network & internet → Mobile hotspot → Bật lên, rồi cho Laptop 2, 3, 4 bắt Wi-Fi của Laptop 1 (Laptop 1 đóng vai Router LAN luôn, IP mặc định thường là `192.168.137.1`, không bao giờ bị AP Isolation).
+2. **Hoặc dùng Hotspot Android / 1 cục Router Wi-Fi mini** để cấp chung dải `192.168.x.x` cho cả 3–4 laptop.
 
 ---
 
@@ -48,9 +48,9 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
      ```
 3. **Khởi chạy `DauChat.Server.exe`:**
    - Chạy bản đóng gói độc lập: `publish\DAU-Chat-Server-win-x64\DauChat.Server.exe` (không cần cài .NET 10) **hoặc** chạy `Run_DAU_Chat_Demo.bat` nếu clone repo.
-   - Trên màn hình console UTF-8 sẽ hiện ngay dòng **`IPv4 LAN : 192.168.x.x`** cùng các trạng thái:
+   - Trên màn hình console UTF-8 sẽ hiện ngay dòng **`IPv4 LAN thật : 192.168.x.x (Wi-Fi)`** cùng các trạng thái:
      - `[INIT          ] Metadata SQLite đã sẵn sàng (admin / Admin@123).`
-     - `[HYBRID_HUB    ] Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL 24h) đang mở tại cổng 9051.`
+     - `[HYBRID_HUB    ] Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL 7 ngày | 100.0 MB/tệp | 300.0 MB/user | 2.00 GB Server) đang mở tại cổng 9051.`
      - `[SOCKET        ] Socket Server đang lắng nghe tại 0.0.0.0:9050 (LAN + Localhost).`
      - `[READY         ] TV3 Metadata + TV5 Vault Handler đã đăng ký. Đang chờ kết nối từ Client...`
    - Nhật ký hoạt động được lưu liên tục theo ngày trong thư mục con `Data\Logs\server-YYYY-MM-DD.log` ngay cạnh file `DauChat.Server.exe`.
@@ -108,16 +108,16 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
        `[HYBRID_T1] Peer-Relay RAM-to-RAM: Gọi 'DeTai_DAUChat.pdf' từ u_gv_demo01@LAPTOP-... -> u_sv_230001@... (0 KB đọc từ ổ Server)`
      - Lúc này **Server đóng vai trò điều phối dây chuyền** giữa máy đang giữ file và máy cần mở.
 
-2. **Pha B — Đóng toàn bộ máy nguồn & Kiểm chứng Tầng 2 Hot-Cache (TTL 24h):**
+2. **Pha B — Đóng toàn bộ máy nguồn & Kiểm chứng Tầng 2 Hot-Cache (TTL 7 ngày):**
    - **Hành động:** Tắt hẳn ứng dụng Client trên **Laptop 2** (`gv_demo01`) và **Laptop 3** (`2351220198`) *(hoặc bấm **Đăng xuất** trên Laptop 3)*. Đảm bảo cả 2 máy từng giữ tệp đều đã **Offline**.
    - Tiếp theo, trên **Laptop 4** (hoặc mở lại app trên Laptop 3/một máy sạch chưa từng có tệp trong `LocalData`), đăng nhập tài khoản **`2351220198`**.
    - Vào lại phòng `23CT1` và bấm **Mở file** `DeTai_DAUChat.pdf`.
    - **Quan sát:**
      - Tệp vẫn tải về thành công, không bị lỗi "mất đường dẫn local" hay "file hết hạn"!
      - Trên Console Server hiện rõ:
-       `[HYBRID_T2] Hot-Cache Fallback -> u_sv_230001@...: DeTai_DAUChat.pdf (còn TTL 24.0h)`
-   - **Điểm nhấn thuyết minh:**
-     - Server chỉ lưu bản đệm tạm theo **mã băm SHA-256 (Content-Addressed Storage)** trong `ServerData/HotCache/` (chống trùng lặp, **tự động hết hạn sau TTL 24 giờ** hoặc dọn theo ngưỡng **LRU 1 GB**), nên vẫn giữ đúng nguyên tắc *"Server không lưu trữ dữ liệu chat & file lâu dài như CSDL truyền thống"*.
+       `[HYBRID_T2] Hot-Cache Fallback -> u_sv_230001@...: DeTai_DAUChat.pdf (còn TTL 168.0h)`
+   - **Điểm nhấn thuyết minh (Kiểm soát Quota thông minh):**
+     - Server lưu bản đệm tạm theo **mã băm SHA-256 (CAS)** trong `ServerData/HotCache/` (chống trùng lặp), kèm cơ chế giới hạn tài nguyên chống quá tải: **TTL 7 ngày (168 giờ)**, tối đa **100 MB/tệp** trên Hot-Cache *(tệp lớn hơn vẫn truyền Tầng 1 Peer-Relay)*, trần **300 MB/tài khoản** (user nào vượt tự dọn file cũ nhất của chính user đó) và trần toàn Server **2 GB LRU** (quét dọn định kỳ mỗi 5 phút).
 
 ---
 

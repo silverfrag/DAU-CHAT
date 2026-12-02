@@ -112,12 +112,55 @@ internal sealed class DemoNetworkService : INetworkService
             await PullAndMergeFromLanAsync(CurrentUserId, forceFullPull: true);
         }
 
+        StartAutoReconnectLoop(trimmedHost, port);
         return OperationResult.Ok($"Đã nối kênh TCP {trimmedHost}:{port}");
+    }
+
+    private CancellationTokenSource? _reconnectCts;
+
+    private void StartAutoReconnectLoop(string host, int port)
+    {
+        try { _reconnectCts?.Cancel(); } catch { }
+        try { _reconnectCts?.Dispose(); } catch { }
+        var cts = new CancellationTokenSource();
+        _reconnectCts = cts;
+        var ct = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested && IsConnected)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(4), ct);
+                    if (!IsConnected || ct.IsCancellationRequested) break;
+
+                    if (!HybridClient.IsConnected)
+                    {
+                        var username = !string.IsNullOrWhiteSpace(CurrentUserId)
+                            ? _store.FindAccountById(CurrentUserId)?.User.Username
+                            : null;
+                        if (await HybridClient.ConnectAsync(host, port + 1, CurrentUserId, username))
+                        {
+                            await PullAndMergeFromLanAsync(CurrentUserId);
+                        }
+                    }
+
+                    if (_liveTcpClient is not { Connected: true })
+                    {
+                        await EnsureLiveTcpConnectedAsync(host, port);
+                    }
+                }
+                catch (OperationCanceledException) { break; }
+                catch { }
+            }
+        }, ct);
     }
 
     public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
         var userId = CurrentUserId;
+        try { _reconnectCts?.Cancel(); } catch { }
         lock (_store.SyncRoot)
         {
             _store.IsConnected = false;
@@ -433,7 +476,7 @@ internal sealed class DemoNetworkService : INetworkService
             CleanupLiveSocketLocked();
 
             var client = new TcpClient();
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(450));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2000));
             await client.ConnectAsync(host, port, cts.Token);
             var stream = client.GetStream();
 

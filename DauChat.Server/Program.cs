@@ -89,9 +89,9 @@ static string DescribePacket(NetworkPacket pkt)
     return $"Sender={pkt.SenderId} -> Target={target}{detail}";
 }
 
-static List<string> GetLocalLanIpv4Addresses()
+static List<(string Adapter, string Ip)> GetRealLanIpv4Addresses()
 {
-    var ips = new List<string>();
+    var results = new List<(int Priority, string Adapter, string Ip)>();
     try
     {
         foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
@@ -101,21 +101,40 @@ static List<string> GetLocalLanIpv4Addresses()
             {
                 continue;
             }
+
+            var name = ni.Name ?? string.Empty;
+            var desc = ni.Description ?? string.Empty;
+            if (name.Contains("vEthernet", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("WSL", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Loopback", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase) ||
+                desc.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
+                desc.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+                desc.Contains("VMware", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            int prio = ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 ? 0 : 1;
             foreach (var ua in ni.GetIPProperties().UnicastAddresses)
             {
                 if (ua.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
                     !System.Net.IPAddress.IsLoopback(ua.Address))
                 {
-                    ips.Add(ua.Address.ToString());
+                    var ipStr = ua.Address.ToString();
+                    if (!ipStr.StartsWith("169.254.", StringComparison.Ordinal))
+                    {
+                        results.Add((prio, name, ipStr));
+                    }
                 }
             }
         }
     }
     catch { }
-    return ips;
+    return results.OrderBy(x => x.Priority).Select(x => (x.Adapter, x.Ip)).ToList();
 }
 
-var lanIps = GetLocalLanIpv4Addresses();
+var lanIps = GetRealLanIpv4Addresses();
 var listenHost = System.Net.IPAddress.Any.ToString(); // 0.0.0.0 - Lắng nghe mọi card mạng LAN & localhost
 
 Console.WriteLine("============================================================");
@@ -124,7 +143,7 @@ Console.WriteLine("============================================================"
 Console.WriteLine($"Lắng nghe TCP : {listenHost}:{ProtocolConstants.DefaultServerPort} & {ProtocolConstants.DefaultServerPort + 1} (LAN + Localhost)");
 if (lanIps.Count > 0)
 {
-    Console.WriteLine($"IPv4 LAN      : {string.Join(" | ", lanIps)}  <-- Nhập IP này ở [Máy chủ TCP] trên Client khác");
+    Console.WriteLine($"IPv4 LAN thật : {string.Join(" | ", lanIps.Select(x => $"{x.Ip} ({x.Adapter})"))}");
 }
 Console.WriteLine($"Chunk size    : {ProtocolConstants.DefaultFileChunkSizeBytes / 1024} KB");
 Console.WriteLine($"Tệp nhật ký   : {logFilePath}");

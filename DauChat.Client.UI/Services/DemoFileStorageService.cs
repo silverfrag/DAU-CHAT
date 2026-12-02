@@ -831,10 +831,13 @@ DAU Chat • Trường Đại học Kiến trúc Đà Nẵng
 
     public async Task<SyncCheckResponseDto> CheckLanSyncAvailableAsync(string currentUserId, CancellationToken cancellationToken = default)
     {
-        var hubStats = await ClientServiceHost.Current.DemoNetwork.HybridClient.GetHubStatsAsync();
+        var hubStats = await ClientServiceHost.Current.DemoNetwork.HybridClient.GetHubStatsAsync(currentUserId);
         if (hubStats is not null)
         {
-            var summary = $"{hubStats.SyncMessagesCount} tin nhắn • {hubStats.SyncFilesCount} tệp danh mục • Hot-Cache {hubStats.HotCacheFilesCount} tệp ({FormatBytes(hubStats.HotCacheUsedBytes)}, TTL {(int)hubStats.HotCacheTtlHours}h) • {hubStats.ConnectedPeersCount} thiết bị";
+            var ttlDays = Math.Max(1, (int)Math.Round(hubStats.HotCacheTtlHours / 24.0));
+            var serverCap = hubStats.HotCacheMaxBytes > 0 ? FormatBytes(hubStats.HotCacheMaxBytes) : "2.00 GB";
+            var userCap = hubStats.PerUserQuotaBytes > 0 ? FormatBytes(hubStats.PerUserQuotaBytes) : "300.0 MB";
+            var summary = $"{hubStats.SyncMessagesCount} tin • Cá nhân {FormatBytes(hubStats.UserHotCacheUsedBytes)}/{userCap} • Server {FormatBytes(hubStats.HotCacheUsedBytes)}/{serverCap} ({hubStats.HotCacheFilesCount} tệp, TTL {ttlDays} ngày) • {hubStats.ConnectedPeersCount} thiết bị";
             return new SyncCheckResponseDto
             {
                 HasSnapshot = hubStats.SyncMessagesCount > 0 || hubStats.SyncFilesCount > 0 || hubStats.HotCacheFilesCount > 0,
@@ -884,7 +887,7 @@ DAU Chat • Trường Đại học Kiến trúc Đà Nẵng
         }
 
         var msg = cachedFiles > 0
-            ? $"Đã đồng bộ & đệm tạm {cachedFiles} tệp theo SHA-256 lên Hybrid Hub Server LAN (TTL 24h)."
+            ? $"Đã đồng bộ & đệm tạm {cachedFiles} tệp theo SHA-256 lên Hybrid Hub Server LAN (TTL 7 ngày)."
             : "Đã đồng bộ lịch sử trò chuyện & danh mục tệp lên Hybrid Hub Server LAN.";
 
         return OperationResult<SyncPushResponseDto>.Ok(new SyncPushResponseDto

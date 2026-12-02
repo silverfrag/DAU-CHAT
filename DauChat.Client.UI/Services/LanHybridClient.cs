@@ -66,6 +66,10 @@ internal sealed class LanHybridClient
         public int UniqueOnlineUsersCount { get; set; }
         public int HotCacheFilesCount { get; set; }
         public long HotCacheUsedBytes { get; set; }
+        public long HotCacheMaxBytes { get; set; }
+        public long PerUserQuotaBytes { get; set; }
+        public long MaxSingleFileBytes { get; set; }
+        public long UserHotCacheUsedBytes { get; set; }
         public double HotCacheTtlHours { get; set; }
         public long SyncRevision { get; set; }
         public int SyncMessagesCount { get; set; }
@@ -145,7 +149,7 @@ internal sealed class LanHybridClient
             CloseSocketLocked();
 
             var tcp = new TcpClient { NoDelay = true };
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(900));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(3500));
             await tcp.ConnectAsync(host, hubPort, cts.Token);
             var stream = tcp.GetStream();
 
@@ -223,7 +227,7 @@ internal sealed class LanHybridClient
         return (false, Array.Empty<string>(), null);
     }
 
-    public async Task<HubStatsDto?> GetHubStatsAsync()
+    public async Task<HubStatsDto?> GetHubStatsAsync(string? userId = null)
     {
         if (!IsConnected)
         {
@@ -231,7 +235,7 @@ internal sealed class LanHybridClient
         }
         if (!IsConnected) return null;
 
-        var resp = await SendRequestAsync(new FrameHeader { Op = "GET_HUB_STATUS" }, timeoutMs: 1200);
+        var resp = await SendRequestAsync(new FrameHeader { Op = "GET_HUB_STATUS", UserId = userId ?? _userId }, timeoutMs: 1200);
         return resp?.Header.Stats;
     }
 
@@ -300,20 +304,26 @@ internal sealed class LanHybridClient
 
         try
         {
+            var fileLen = new FileInfo(localPath).Length;
             var checkResp = await SendRequestAsync(new FrameHeader
             {
                 Op = "CACHE_CHECK",
                 Sha256 = sha256,
                 FileName = fileName,
+                FileSizeBytes = fileLen,
                 UserId = userId
             }, timeoutMs: 2000);
+
+            if (checkResp?.Header.Ok == false)
+            {
+                return false; // Vượt trần Hot-Cache mỗi tệp (ví dụ >100MB) -> chỉ phục vụ Tầng 1 Peer-Relay
+            }
 
             if (checkResp?.Header.Exists == true)
             {
                 return true; // Đã có bản đệm cùng SHA-256 trên Server, làm mới TTL xong -> 0 byte gửi lại!
             }
 
-            var fileLen = new FileInfo(localPath).Length;
             int totalChunks = Math.Max(1, (int)((fileLen + ChunkSizeBytes - 1) / ChunkSizeBytes));
             var uploadReqId = Guid.NewGuid().ToString("N");
             var tcs = new TaskCompletionSource<FrameResult>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -20,8 +20,10 @@ namespace DauChat.Server.Vault;
 public sealed class HybridRelayHub
 {
     public const int ChunkSizeBytes = 65536; // 64 KB
-    private static readonly TimeSpan DefaultHotCacheTtl = TimeSpan.FromHours(24);
-    private const long DefaultHotCacheQuotaBytes = 1024L * 1024 * 1024; // 1 GB trần demo an toàn
+    private static readonly TimeSpan DefaultHotCacheTtl = TimeSpan.FromDays(7); // 7 ngày (168h)
+    private const long DefaultMaxSingleFileHotCacheBytes = 100L * 1024 * 1024; // 100 MB / tệp
+    private const long DefaultPerUserHotCacheQuotaBytes = 300L * 1024 * 1024;  // 300 MB / tài khoản
+    private const long DefaultHotCacheQuotaBytes = 2L * 1024 * 1024 * 1024;    // 2 GB toàn Server
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -69,6 +71,10 @@ public sealed class HybridRelayHub
         public int UniqueOnlineUsersCount { get; set; }
         public int HotCacheFilesCount { get; set; }
         public long HotCacheUsedBytes { get; set; }
+        public long HotCacheMaxBytes { get; set; }
+        public long PerUserQuotaBytes { get; set; }
+        public long MaxSingleFileBytes { get; set; }
+        public long UserHotCacheUsedBytes { get; set; }
         public double HotCacheTtlHours { get; set; }
         public long SyncRevision { get; set; }
         public int SyncMessagesCount { get; set; }
@@ -169,6 +175,8 @@ public sealed class HybridRelayHub
     private readonly string _syncStatePath;
     private readonly TimeSpan _hotCacheTtl;
     private readonly long _maxHotCacheQuotaBytes;
+    private readonly long _maxPerUserHotCacheQuotaBytes;
+    private readonly long _maxSingleFileHotCacheBytes;
     private readonly Func<int, string[]> _getConsoleLogs;
     private readonly string _consoleLogFilePath;
     private readonly Action<string, string> _writeServerLog;
@@ -188,13 +196,17 @@ public sealed class HybridRelayHub
         Action<string, string> writeServerLog,
         string? serverDataRoot = null,
         TimeSpan? hotCacheTtl = null,
-        long maxHotCacheQuotaBytes = DefaultHotCacheQuotaBytes)
+        long maxHotCacheQuotaBytes = DefaultHotCacheQuotaBytes,
+        long maxPerUserHotCacheQuotaBytes = DefaultPerUserHotCacheQuotaBytes,
+        long maxSingleFileHotCacheBytes = DefaultMaxSingleFileHotCacheBytes)
     {
         _getConsoleLogs = getConsoleLogs;
         _consoleLogFilePath = consoleLogFilePath;
         _writeServerLog = writeServerLog;
         _hotCacheTtl = hotCacheTtl ?? DefaultHotCacheTtl;
         _maxHotCacheQuotaBytes = maxHotCacheQuotaBytes;
+        _maxPerUserHotCacheQuotaBytes = maxPerUserHotCacheQuotaBytes;
+        _maxSingleFileHotCacheBytes = maxSingleFileHotCacheBytes;
 
         var dataRoot = serverDataRoot ?? Path.Combine(AppContext.BaseDirectory, "ServerData");
         _hotCacheRoot = Path.Combine(dataRoot, "HotCache");
@@ -211,7 +223,9 @@ public sealed class HybridRelayHub
     {
         var listener = new TcpListener(IPAddress.Any, port);
         listener.Start();
-        _writeServerLog("HYBRID_HUB", $"Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL {(int)_hotCacheTtl.TotalHours}h) đang mở tại cổng {port}.");
+        _writeServerLog(
+            "HYBRID_HUB",
+            $"Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL {(int)_hotCacheTtl.TotalDays} ngày | {FormatBytes(_maxSingleFileHotCacheBytes)}/tệp | {FormatBytes(_maxPerUserHotCacheQuotaBytes)}/user | {FormatBytes(_maxHotCacheQuotaBytes)} Server) đang mở tại cổng {port}.");
 
         _ = Task.Run(async () =>
         {
@@ -219,7 +233,7 @@ public sealed class HybridRelayHub
             {
                 try
                 {
-                    await Task.Delay(TimeSpan.FromMinutes(10), ct);
+                    await Task.Delay(TimeSpan.FromMinutes(5), ct);
                     lock (_hotCacheLock)
                     {
                         CleanupHotCacheLocked();
@@ -277,7 +291,7 @@ public sealed class HybridRelayHub
                             ReqId = header.ReqId,
                             Ok = true,
                             Revision = GetCurrentRevision(),
-                            Stats = BuildHubStats()
+                            Stats = BuildHubStats(header.UserId ?? peer.UserId)
                         }, Array.Empty<byte>(), ct);
                         break;
 
@@ -488,6 +502,22 @@ public sealed class HybridRelayHub
 
     private async Task HandleCacheCheckAsync(ConnectedPeer peer, FrameHeader header, CancellationToken ct)
     {
+        if (header.FileSizeBytes > _maxSingleFileHotCacheBytes)
+        {
+            _writeServerLog(
+                "HOTCACHE_SKIP",
+                $"Tệp '{header.FileName}' ({FormatBytes(header.FileSizeBytes)}) vượt trần {FormatBytes(_maxSingleFileHotCacheBytes)}/tệp -> Chỉ truyền Tầng 1 Peer-Relay.");
+            await SendFrameAsync(peer, new FrameHeader
+            {
+                Op = "CACHE_CHECK_RESP",
+                ReqId = header.ReqId,
+                Ok = false,
+                Exists = false,
+                Error = $"Tệp vượt giới hạn đệm Hot-Cache ({FormatBytes(_maxSingleFileHotCacheBytes)}/tệp) — chỉ truyền Tầng 1 Peer-Relay khi máy nguồn Online."
+            }, Array.Empty<byte>(), ct);
+            return;
+        }
+
         var sha = (header.Sha256 ?? string.Empty).Trim().ToLowerInvariant();
         bool exists = false;
         double ttlHours = 0;
@@ -525,6 +555,7 @@ public sealed class HybridRelayHub
         {
             Op = "CACHE_CHECK_RESP",
             ReqId = header.ReqId,
+            Ok = true,
             Exists = exists,
             TtlHoursLeft = ttlHours
         }, Array.Empty<byte>(), ct);
@@ -536,6 +567,18 @@ public sealed class HybridRelayHub
         if (string.IsNullOrEmpty(sha))
         {
             await SendFrameAsync(peer, new FrameHeader { Op = "CACHE_UPLOAD_RESP", ReqId = header.ReqId, Ok = false, Error = "Thiếu SHA-256." }, Array.Empty<byte>(), ct);
+            return;
+        }
+
+        if (header.FileSizeBytes > _maxSingleFileHotCacheBytes)
+        {
+            await SendFrameAsync(peer, new FrameHeader
+            {
+                Op = "CACHE_UPLOAD_RESP",
+                ReqId = header.ReqId,
+                Ok = false,
+                Error = $"Tệp vượt giới hạn đệm Hot-Cache ({FormatBytes(_maxSingleFileHotCacheBytes)}/tệp)."
+            }, Array.Empty<byte>(), ct);
             return;
         }
 
@@ -551,6 +594,22 @@ public sealed class HybridRelayHub
 
             if (payload.Length > 0)
             {
+                if (entry.Stream.Length + payload.Length > _maxSingleFileHotCacheBytes)
+                {
+                    if (_uploadParts.TryRemove(uploadKey, out var oversized))
+                    {
+                        try { await oversized.Stream.DisposeAsync(); } catch { }
+                        TryDeleteFile(oversized.PartPath);
+                    }
+                    await SendFrameAsync(peer, new FrameHeader
+                    {
+                        Op = "CACHE_UPLOAD_RESP",
+                        ReqId = header.ReqId,
+                        Ok = false,
+                        Error = $"Tệp vượt quá giới hạn đệm {FormatBytes(_maxSingleFileHotCacheBytes)}."
+                    }, Array.Empty<byte>(), ct);
+                    return;
+                }
                 await entry.Stream.WriteAsync(payload, ct);
             }
 
@@ -1006,6 +1065,20 @@ public sealed class HybridRelayHub
             }
 
             var now = DateTime.UtcNow;
+            int stalePartsCount = 0;
+            foreach (var partFile in Directory.GetFiles(_hotCacheRoot, "*.part"))
+            {
+                try
+                {
+                    if (new FileInfo(partFile).LastWriteTimeUtc < now.AddHours(-1))
+                    {
+                        TryDeleteFile(partFile);
+                        stalePartsCount++;
+                    }
+                }
+                catch { }
+            }
+
             var metaFiles = Directory.GetFiles(_hotCacheRoot, "*.meta.json");
             var alive = new List<(string Sha, FileInfo BlobInfo, HotCacheMetaDto Meta, string MetaPath)>();
             int expiredCount = 0;
@@ -1034,9 +1107,35 @@ public sealed class HybridRelayHub
                 }
             }
 
-            // Dọn LRU nếu vượt trần dung lượng Hot-Cache
+            // 1. Dọn LRU theo Quota riêng từng tài khoản (tránh 1 user chiếm hết dung lượng của user khác)
+            int perUserEvicted = 0;
+            var toRemove = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var userGroup in alive.GroupBy(x => string.IsNullOrWhiteSpace(x.Meta.UploaderUserId) ? "unknown" : x.Meta.UploaderUserId))
+            {
+                long userBytes = userGroup.Sum(x => x.BlobInfo.Length);
+                if (userBytes <= _maxPerUserHotCacheQuotaBytes)
+                {
+                    continue;
+                }
+
+                foreach (var item in userGroup.OrderBy(x => x.Meta.LastAccessedUtc))
+                {
+                    if (userBytes <= _maxPerUserHotCacheQuotaBytes)
+                    {
+                        break;
+                    }
+                    userBytes -= item.BlobInfo.Length;
+                    TryDeleteFile(item.BlobInfo.FullName);
+                    TryDeleteFile(item.MetaPath);
+                    toRemove.Add(item.Sha);
+                    perUserEvicted++;
+                }
+            }
+            alive.RemoveAll(x => toRemove.Contains(x.Sha));
+
+            // 2. Dọn LRU toàn Server nếu tổng dung lượng vượt ngưỡng Server
             long totalBytes = alive.Sum(x => x.BlobInfo.Length);
-            int evictedCount = 0;
+            int globalEvicted = 0;
             foreach (var item in alive.OrderBy(x => x.Meta.LastAccessedUtc))
             {
                 if (totalBytes <= _maxHotCacheQuotaBytes)
@@ -1046,12 +1145,14 @@ public sealed class HybridRelayHub
                 totalBytes -= item.BlobInfo.Length;
                 TryDeleteFile(item.BlobInfo.FullName);
                 TryDeleteFile(item.MetaPath);
-                evictedCount++;
+                globalEvicted++;
             }
 
-            if (expiredCount > 0 || evictedCount > 0)
+            if (expiredCount > 0 || perUserEvicted > 0 || globalEvicted > 0 || stalePartsCount > 0)
             {
-                _writeServerLog("HOTCACHE_GC", $"Đã dọn {expiredCount} tệp hết hạn TTL & {evictedCount} tệp LRU vượt ngưỡng Hot-Cache.");
+                _writeServerLog(
+                    "HOTCACHE_GC",
+                    $"Dọn Hot-Cache định kỳ: hết hạn TTL={expiredCount}, quá quota user={perUserEvicted}, quá trần Server={globalEvicted}, .part rác={stalePartsCount}");
             }
         }
         catch
@@ -1060,11 +1161,13 @@ public sealed class HybridRelayHub
         }
     }
 
-    private HubStatsDto BuildHubStats()
+    private HubStatsDto BuildHubStats(string? forUserId = null)
     {
         var peers = _peers.Values.Where(p => p.Client.Connected).ToList();
         int hotFiles = 0;
         long hotBytes = 0;
+        long userHotBytes = 0;
+
         lock (_hotCacheLock)
         {
             if (Directory.Exists(_hotCacheRoot))
@@ -1072,6 +1175,22 @@ public sealed class HybridRelayHub
                 var blobs = Directory.GetFiles(_hotCacheRoot, "*.blob");
                 hotFiles = blobs.Length;
                 hotBytes = blobs.Sum(b => new FileInfo(b).Length);
+
+                if (!string.IsNullOrWhiteSpace(forUserId))
+                {
+                    foreach (var mp in Directory.GetFiles(_hotCacheRoot, "*.meta.json"))
+                    {
+                        try
+                        {
+                            var meta = JsonSerializer.Deserialize<HotCacheMetaDto>(File.ReadAllText(mp), JsonOpts);
+                            if (meta is not null && string.Equals(meta.UploaderUserId, forUserId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                userHotBytes += meta.FileSizeBytes;
+                            }
+                        }
+                        catch { }
+                    }
+                }
             }
         }
 
@@ -1091,6 +1210,10 @@ public sealed class HybridRelayHub
             UniqueOnlineUsersCount = peers.Where(p => !string.IsNullOrEmpty(p.UserId)).Select(p => p.UserId).Distinct().Count(),
             HotCacheFilesCount = hotFiles,
             HotCacheUsedBytes = hotBytes,
+            HotCacheMaxBytes = _maxHotCacheQuotaBytes,
+            PerUserQuotaBytes = _maxPerUserHotCacheQuotaBytes,
+            MaxSingleFileBytes = _maxSingleFileHotCacheBytes,
+            UserHotCacheUsedBytes = userHotBytes,
             HotCacheTtlHours = _hotCacheTtl.TotalHours,
             SyncRevision = rev,
             SyncMessagesCount = msgs,
