@@ -38,6 +38,9 @@ public sealed class AdminCenterViewModel : ObservableObject
     private int _totalClassesCount;
     private int _totalRoomsCount;
     private int _lockedUsersCount;
+    private int _studentsCount;
+    private int _lecturersCount;
+    private int _adminsCount;
 
     private List<AccountItemModel> _allUsers = new();
     private List<ClassItemModel> _allClasses = new();
@@ -251,6 +254,10 @@ public sealed class AdminCenterViewModel : ObservableObject
         set => SetProperty(ref _lockedUsersCount, value);
     }
 
+    public int StudentsCount { get => _studentsCount; set => SetProperty(ref _studentsCount, value); }
+    public int LecturersCount { get => _lecturersCount; set => SetProperty(ref _lecturersCount, value); }
+    public int AdminsCount { get => _adminsCount; set => SetProperty(ref _adminsCount, value); }
+
     public string ClassesAndRoomsSummary => $"{TotalRoomsCount} phòng chat đang hoạt động";
 
     public async Task RefreshAsync()
@@ -277,6 +284,9 @@ public sealed class AdminCenterViewModel : ObservableObject
             }).ToList();
             TotalUsersCount = _allUsers.Count;
             LockedUsersCount = _allUsers.Count(u => u.IsLocked);
+            StudentsCount = _allUsers.Count(u => u.Role == UserRole.SinhVien);
+            LecturersCount = _allUsers.Count(u => u.Role == UserRole.GiangVien);
+            AdminsCount = _allUsers.Count(u => u.Role is UserRole.Admin or UserRole.System);
             ApplyUserFilter();
         }
 

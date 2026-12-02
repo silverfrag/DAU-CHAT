@@ -97,7 +97,7 @@
                                 <Path Data="{StaticResource IconBookOpen}" Stroke="{StaticResource AmberBrush}" StrokeThickness="1.9" Width="18" Height="18" Stretch="Uniform" />
                             </Border>
                             <TextBlock Text="{Binding TotalClassesCount}" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,12,0,0" />
-                            <TextBlock Text="{Binding ClassesAndRoomsSummary}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
+                            <TextBlock Text="Lớp học phần đang mở" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
                         </StackPanel>
                     </Border>
 
@@ -349,63 +349,68 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Cột phải: Thẻ Socket Server + Truy cập nhanh -->
+                    <!-- Cột phải: Thống kê RBAC thực tế + Điều hướng Nghiệp vụ nhanh -->
                     <StackPanel Grid.Column="2">
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,18">
                             <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,10,0">
-                                        <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource EmeraldSoftBrush}">
-                                            <Path Data="{StaticResource IconServer}" Stroke="{StaticResource EmeraldTextBrush}" StrokeThickness="1.9" Width="19" Height="19" Stretch="Uniform" />
-                                        </Border>
-                                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="Socket Server" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding ServerStatusSummary}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                        </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource BlueSoftBrush}">
+                                        <Path Data="{StaticResource IconShieldCheck}" Stroke="{StaticResource BlueBrush}" StrokeThickness="1.9" Width="19" Height="19" Stretch="Uniform" />
+                                    </Border>
+                                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="Phân bổ vai trò RBAC" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Cơ cấu tài khoản toàn trường" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
                                     </StackPanel>
-                                    <CheckBox Grid.Column="1"
-                                              VerticalAlignment="Center"
-                                              Style="{StaticResource ServerToggleSwitchStyle}"
-                                              IsChecked="{Binding IsServerRunning, Mode=OneWay}"
-                                              Command="{Binding ToggleServerCommand}" />
-                                </Grid>
+                                </StackPanel>
 
-                                <UniformGrid Columns="2" Margin="0,18,0,0">
+                                <UniformGrid Columns="2" Margin="0,16,0,0">
                                     <Border Background="{StaticResource SurfaceSubtleBrush}" CornerRadius="11" Padding="11" Margin="0,0,5,5">
                                         <StackPanel>
-                                            <TextBlock Text="ĐỊA CHỈ IP" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
-                                            <TextBlock Text="{Binding LiveListenIp}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,4,0,0" />
+                                            <TextBlock Text="SINH VIÊN" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
+                                            <TextBlock Text="{Binding StudentsCount}" FontFamily="{StaticResource MonoFont}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource BlueBrush}" Margin="0,4,0,0" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{StaticResource SurfaceSubtleBrush}" CornerRadius="11" Padding="11" Margin="5,0,0,5">
                                         <StackPanel>
-                                            <TextBlock Text="CỔNG TCP" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
-                                            <TextBlock Text="{Binding LiveListenPort}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource DauRedTextBrush}" Margin="0,4,0,0" />
+                                            <TextBlock Text="GIẢNG VIÊN" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
+                                            <TextBlock Text="{Binding LecturersCount}" FontFamily="{StaticResource MonoFont}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,4,0,0" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{StaticResource SurfaceSubtleBrush}" CornerRadius="11" Padding="11" Margin="0,5,5,0">
                                         <StackPanel>
-                                            <TextBlock Text="UPTIME" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
-                                            <TextBlock Text="{Binding ServerUptimeText}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,4,0,0" />
+                                            <TextBlock Text="QUẢN TRỊ / HỆ THỐNG" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
+                                            <TextBlock Text="{Binding AdminsCount}" FontFamily="{StaticResource MonoFont}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource DauRedTextBrush}" Margin="0,4,0,0" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{StaticResource SurfaceSubtleBrush}" CornerRadius="11" Padding="11" Margin="5,5,0,0">
                                         <StackPanel>
-                                            <TextBlock Text="PENDING QUEUE" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
-                                            <TextBlock Text="{Binding PendingQueueCount, StringFormat='{}{0} gói'}" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,4,0,0" />
+                                            <TextBlock Text="ĐANG TẠM KHÓA" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextFaintBrush}" />
+                                            <TextBlock Text="{Binding LockedUsersCount}" FontFamily="{StaticResource MonoFont}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource DangerTextBrush}" Margin="0,4,0,0" />
                                         </StackPanel>
                                     </Border>
                                 </UniformGrid>
+
+                                <TextBlock Text="Lưu ý: Hạ tầng Socket &amp; Nhật ký Server do tài khoản SysAdmin quản trị riêng."
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,12,0,0" />
                             </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource CardBorderStyle}">
                             <StackPanel>
-                                <TextBlock Text="Điều hướng quản trị nhanh" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                                <TextBlock Text="Thao tác nghiệp vụ nhanh" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}"
+                                        HorizontalContentAlignment="Left"
+                                        Margin="0,0,0,8"
+                                        Content="→  Cấp tài khoản mới"
+                                        Command="{Binding OpenCreateAccountCommand}" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}"
+                                        HorizontalContentAlignment="Left"
+                                        Margin="0,0,0,8"
+                                        Content="→  Nhập hàng loạt từ CSV / TXT"
+                                        Command="{Binding OpenBatchCreateAccountsCommand}" />
                                 <Button Style="{StaticResource SecondaryButtonStyle}"
                                         HorizontalContentAlignment="Left"
                                         Margin="0,0,0,8"
@@ -414,15 +419,9 @@
                                         CommandParameter="Classes" />
                                 <Button Style="{StaticResource SecondaryButtonStyle}"
                                         HorizontalContentAlignment="Left"
-                                        Margin="0,0,0,8"
                                         Content="→  Quản lý Phòng chat &amp; Thành viên"
                                         Command="{Binding SwitchTabCommand}"
                                         CommandParameter="Rooms" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}"
-                                        HorizontalContentAlignment="Left"
-                                        Content="→  Cấu hình TCP &amp; Nhật ký Server"
-                                        Command="{Binding SwitchTabCommand}"
-                                        CommandParameter="ServerMonitoring" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
