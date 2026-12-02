@@ -28,7 +28,8 @@ public sealed class StorageBackupViewModel : ObservableObject
     private string _lastBackupLabel = "Chưa sao lưu trong phiên này";
     private string _localFolderPathLabel = "LocalData/{UserId}/";
     private bool _includeFilesWithBackup;
-    private string _lanSyncStatusText = "Server LAN Vault: Đang kiểm tra...";
+    private string _lanSyncStatusText = "Hybrid Hub LAN: Đang kiểm tra...";
+    private string _localCacheStatusText = "Bộ nhớ đệm máy này: 0 tệp (0 B)";
 
     public StorageBackupViewModel(Action<string> notify, Func<Task>? onStorageDataChangedAsync = null)
     {
@@ -38,6 +39,8 @@ public sealed class StorageBackupViewModel : ObservableObject
         RestoreBackupZipCommand = new AsyncRelayCommand(RestoreBackupZipAsync);
         PushLanSyncCommand = new AsyncRelayCommand(PushLanSyncAsync);
         PullLanSyncCommand = new AsyncRelayCommand(PullLanSyncAsync);
+        SyncMergeNowCommand = new AsyncRelayCommand(SyncMergeNowAsync);
+        ClearLocalCacheCommand = new AsyncRelayCommand(ClearLocalCacheAsync);
         CleanupOldFilesCommand = new AsyncRelayCommand(CleanupOldFilesAsync);
     }
 
@@ -47,6 +50,8 @@ public sealed class StorageBackupViewModel : ObservableObject
     public ICommand RestoreBackupZipCommand { get; }
     public ICommand PushLanSyncCommand { get; }
     public ICommand PullLanSyncCommand { get; }
+    public ICommand SyncMergeNowCommand { get; }
+    public ICommand ClearLocalCacheCommand { get; }
     public ICommand CleanupOldFilesCommand { get; }
 
     public string UsedCapacityText { get => _usedCapacityText; set => SetProperty(ref _usedCapacityText, value); }
@@ -108,6 +113,12 @@ public sealed class StorageBackupViewModel : ObservableObject
         set => SetProperty(ref _lanSyncStatusText, value);
     }
 
+    public string LocalCacheStatusText
+    {
+        get => _localCacheStatusText;
+        set => SetProperty(ref _localCacheStatusText, value);
+    }
+
     public async Task RefreshAsync()
     {
         var user = ClientServiceHost.Current.AuthRoom.CurrentUser;
@@ -130,10 +141,13 @@ public sealed class StorageBackupViewModel : ObservableObject
         var stats = await storage.GetStorageStatsAsync(user.UserId);
         var files = await storage.GetAllLocalFilesAsync(user.UserId);
 
+        var (cachedCount, totalFiles, cachedBytes) = ClientServiceHost.Current.DemoStore.GetLocalCacheStats(user.UserId);
+        LocalCacheStatusText = $"Đang giữ cục bộ: {cachedCount}/{totalFiles} tệp ({DemoFileStorageService.FormatBytes(cachedBytes)})";
+
         var syncCheck = await storage.CheckLanSyncAvailableAsync(user.UserId);
         LanSyncStatusText = syncCheck.HasSnapshot
-            ? $"Server LAN Vault: Có sẵn bản sao lưu ({syncCheck.SnapshotSummary}) lúc {syncCheck.LastSnapshotUtc?.ToLocalTime():dd/MM/yyyy HH:mm}"
-            : "Server LAN Vault: Chưa có bản sao lưu nào trên Server LAN.";
+            ? $"Hybrid Hub LAN: {syncCheck.SnapshotSummary}"
+            : "Hybrid Hub LAN: Đã sẵn sàng đồng bộ tức thì qua Server.";
 
         long docsBytes = files.Where(f => f.Category is FileCategory.PDF or FileCategory.CAD or FileCategory.Document).Sum(f => f.FileSizeBytes);
         long imgBytes = files.Where(f => f.Category == FileCategory.Image).Sum(f => f.FileSizeBytes);
@@ -243,6 +257,38 @@ public sealed class StorageBackupViewModel : ObservableObject
             {
                 await _onStorageDataChangedAsync();
             }
+        }
+    }
+
+    private async Task SyncMergeNowAsync()
+    {
+        var user = ClientServiceHost.Current.AuthRoom.CurrentUser;
+        if (user is null) return;
+
+        var pullRes = await ClientServiceHost.Current.FileStorage.PullSnapshotFromLanServerAsync(user.UserId);
+        var pushRes = await ClientServiceHost.Current.FileStorage.PushSnapshotToLanServerAsync(user.UserId, includeFiles: false);
+        _notify(pullRes.Success ? $"{pullRes.Message} ({pushRes.Message})" : pushRes.Message);
+        await RefreshAsync();
+        if (_onStorageDataChangedAsync is not null)
+        {
+            await _onStorageDataChangedAsync();
+        }
+    }
+
+    private async Task ClearLocalCacheAsync()
+    {
+        var user = ClientServiceHost.Current.AuthRoom.CurrentUser;
+        if (user is null) return;
+
+        var (cleared, freed) = ClientServiceHost.Current.DemoStore.ClearDownloadedLocalCacheFiles(user.UserId);
+        _notify(cleared > 0
+            ? $"Đã dọn {cleared} tệp cache cục bộ ({DemoFileStorageService.FormatBytes(freed)}). Lịch sử chat vẫn an toàn và có thể tải lại tệp khi mở."
+            : "Không có tệp cache tải về nào trong thư mục LocalData để dọn.");
+
+        await RefreshAsync();
+        if (_onStorageDataChangedAsync is not null)
+        {
+            await _onStorageDataChangedAsync();
         }
     }
 

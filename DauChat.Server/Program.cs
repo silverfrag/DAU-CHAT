@@ -1,15 +1,100 @@
+using System.Text;
+using System.Text.Json;
 using DauChat.Core.AuthAndRooms;
 using DauChat.Core.Networking;
 using DauChat.Server.Metadata;
 using DauChat.Server.Vault;
 using DauChat.Shared.Constants;
+using DauChat.Shared.Enums;
 using DauChat.Shared.Interfaces;
+using DauChat.Shared.Networking;
 
-Console.WriteLine("=================================================");
+Console.OutputEncoding = Encoding.UTF8;
+Console.InputEncoding = Encoding.UTF8;
+
+var logDirectory = Path.Combine(AppContext.BaseDirectory, "Data", "Logs");
+Directory.CreateDirectory(logDirectory);
+var logFilePath = Path.Combine(logDirectory, $"server-{DateTime.Now:yyyy-MM-dd}.log");
+var logLock = new object();
+var consoleLogBuffer = new Queue<string>(320);
+const int maxConsoleBufferLines = 300;
+using var logWriter = new StreamWriter(
+    new FileStream(logFilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite),
+    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+{
+    AutoFlush = true
+};
+
+void WriteServerLog(string category, string message)
+{
+    var line = $"[{DateTime.Now:HH:mm:ss.fff}] [{category,-14}] {message}";
+    lock (logLock)
+    {
+        Console.WriteLine(line);
+        logWriter.WriteLine(line);
+        consoleLogBuffer.Enqueue(line);
+        while (consoleLogBuffer.Count > maxConsoleBufferLines)
+        {
+            consoleLogBuffer.Dequeue();
+        }
+    }
+}
+
+string[] GetConsoleLogSnapshot(int maxLines)
+{
+    lock (logLock)
+    {
+        var all = consoleLogBuffer.ToArray();
+        if (all.Length <= maxLines)
+        {
+            return all;
+        }
+        return all[^maxLines..];
+    }
+}
+
+static string DescribePacket(NetworkPacket pkt)
+{
+    var target = string.IsNullOrWhiteSpace(pkt.TargetId) ? "SERVER" : pkt.TargetId;
+    var detail = string.Empty;
+    if (!string.IsNullOrWhiteSpace(pkt.PayloadJson))
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(pkt.PayloadJson);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("action", out var act) && root.TryGetProperty("detail", out var det))
+                {
+                    detail = $" | {act.GetString()}: {det.GetString()}";
+                }
+                else if (root.TryGetProperty("Content", out var cnt))
+                {
+                    var text = cnt.GetString() ?? string.Empty;
+                    if (text.Length > 60) text = text[..60] + "...";
+                    detail = $" | Nội dung=\"{text}\"";
+                }
+                else if (root.TryGetProperty("Username", out var usr))
+                {
+                    detail = $" | Username={usr.GetString()}";
+                }
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu PayloadJson không phải JSON object
+        }
+    }
+    return $"Sender={pkt.SenderId} -> Target={target}{detail}";
+}
+
+Console.WriteLine("============================================================");
 Console.WriteLine("  DAU CHAT SERVER - ĐH KIẾN TRÚC ĐÀ NẴNG (TEAM 5)");
-Console.WriteLine("=================================================");
+Console.WriteLine("============================================================");
 Console.WriteLine($"Cổng mặc định : {ProtocolConstants.DefaultServerHost}:{ProtocolConstants.DefaultServerPort}");
 Console.WriteLine($"Chunk size    : {ProtocolConstants.DefaultFileChunkSizeBytes / 1024} KB");
+Console.WriteLine($"Tệp nhật ký   : {logFilePath}");
 Console.WriteLine();
 
 var databasePath = Path.Combine(AppContext.BaseDirectory, "Data", "dauchat-metadata.db");
@@ -23,20 +108,78 @@ networkService.PacketReceived += metadataHandler.HandlePacket;
 var vaultHandler = new ServerVaultHandler();
 networkService.PacketReceived += vaultHandler.HandlePacket;
 
+// Đăng ký luồng ghi log liên tục (Console + File) cho mọi thao tác Client
+networkService.ConnectionLogAdded += (_, log) =>
+{
+    var userPart = string.IsNullOrWhiteSpace(log.UserId) ? string.Empty : $"User={log.UserId} | ";
+    WriteServerLog(log.EventType, $"IP={log.IpEndPoint} | {userPart}{log.Description}");
+};
+
+networkService.PacketReceived += (_, pkt) =>
+{
+    if (pkt.Type is PacketType.ConnectionLogsRequest or PacketType.ServerStatsRequest or PacketType.ConnectedClientsRequest)
+    {
+        return;
+    }
+    WriteServerLog($"PKT:{pkt.Type}", DescribePacket(pkt));
+};
+
+// Kênh Hybrid Sync 2 tầng (Zalo-Style Merge + Peer-Relay + Hot-Cache + Admin CMD Log) trên cổng 9051
+var hybridHubPort = ProtocolConstants.DefaultServerPort + 1;
+var hybridHub = new HybridRelayHub(GetConsoleLogSnapshot, logFilePath, WriteServerLog);
+_ = Task.Run(async () =>
+{
+    try
+    {
+        await hybridHub.RunAsync(hybridHubPort);
+    }
+    catch (Exception ex)
+    {
+        WriteServerLog("HYBRID_HUB_ERR", $"Không thể mở cổng Hybrid Hub {hybridHubPort}: {ex.Message}");
+    }
+});
+
+networkService.UserPresenceChanged += (_, p) =>
+{
+    WriteServerLog("PRESENCE", $"User={p.UserId} -> {p.Status}");
+};
+
+long lastLoggedSent = -1;
+long lastLoggedRecv = -1;
+int lastLoggedOnline = -1;
+int statsTick = 0;
+networkService.ServerStatsUpdated += (_, stats) =>
+{
+    statsTick++;
+    bool changed = stats.OnlineClientsCount != lastLoggedOnline
+        || stats.TotalPacketsSent != lastLoggedSent
+        || stats.TotalPacketsReceived != lastLoggedRecv;
+
+    if (changed || statsTick % 3 == 0)
+    {
+        lastLoggedOnline = stats.OnlineClientsCount;
+        lastLoggedSent = stats.TotalPacketsSent;
+        lastLoggedRecv = stats.TotalPacketsReceived;
+        WriteServerLog(
+            "SERVER_STATS",
+            $"Online={stats.OnlineClientsCount} | Pending={stats.PendingQueueCount} | Sent={stats.TotalPacketsSent} | Recv={stats.TotalPacketsReceived} | BytesRecv={stats.TotalBytesReceived}");
+    }
+};
+
 IAuthRoomService authRoomService = new AuthRoomService(networkService);
 
-Console.WriteLine("Metadata SQLite đã sẵn sàng.");
-Console.WriteLine("Tài khoản phát triển: admin / Admin@123");
+WriteServerLog("INIT", "Metadata SQLite đã sẵn sàng (admin / Admin@123).");
 try
 {
     var serverResult = await networkService.StartServerAsync(ProtocolConstants.DefaultServerHost, ProtocolConstants.DefaultServerPort);
-    Console.WriteLine(serverResult.Success ? "Socket Server đã khởi động." : $"Socket Server chưa khởi động: {serverResult.Message}");
+    WriteServerLog("SOCKET", serverResult.Success
+        ? $"Socket Server đang lắng nghe tại {ProtocolConstants.DefaultServerHost}:{ProtocolConstants.DefaultServerPort}."
+        : $"Socket Server chưa khởi động: {serverResult.Message}");
 }
 catch (NotImplementedException)
 {
-    Console.WriteLine("Socket Server chưa chạy: cần tích hợp NetworkService hoàn chỉnh từ TV2.");
+    WriteServerLog("SOCKET", "Socket Server chưa chạy: cần tích hợp NetworkService hoàn chỉnh từ TV2.");
 }
 
-Console.WriteLine("TV3 Metadata Handler đã đăng ký.");
-Console.WriteLine("Nhấn Ctrl+C để dừng.");
+WriteServerLog("READY", "TV3 Metadata + TV5 Vault Handler đã đăng ký. Đang chờ kết nối từ Client... (Ctrl+C để dừng)");
 await Task.Delay(Timeout.Infinite);

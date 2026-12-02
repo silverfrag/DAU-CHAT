@@ -1,96 +1,146 @@
-# HƯỚNG DẪN DEMO HỆ THỐNG DAU CHAT TRÊN 2 - 3 LAPTOP (MẠNG LAN)
-### Đề tài: Xây dựng phần mềm trò chuyện và truyền tệp nội bộ bảo mật cho trường học theo kiến trúc Socket Client - Server
+# HƯỚNG DẪN DEMO HỆ THỐNG DAU CHAT TRÊN 3–4 LAPTOP (MẠNG LAN)
+
+**Đề tài:** Xây dựng phần mềm trò chuyện và truyền tệp nội bộ bảo mật cho trường học theo kiến trúc Socket Client–Server (Hybrid 2 tầng & Local-First kiểu Zalo)  
 **Đơn vị:** Nhóm 5 • Trường Đại học Kiến trúc Đà Nẵng (DAU)  
-**Nền tảng:** C# (.NET 10.0 LTS), WPF, Raw TCP Socket  
+**Nền tảng:** C# (.NET 10.0 LTS), WPF, Raw TCP Socket (`9050` & `9051`), SQLite Metadata
 
 ---
 
-## 1. MÔ HÌNH MẠNG THỬ NGHIỆM ĐỀ XUẤT (VÀNG - TRÁNH BẪY LỖI)
+## 1. MÔ HÌNH MẠNG LAN AN TOÀN KHI DEMO / BẢO VỆ
 
 > [!WARNING]
-> **TỬ HUYỆT CẦN TRÁNH KHI ĐI THI / BẢO VỆ:**  
-> Tuyệt đối **KHÔNG** sử dụng mạng Wi-Fi công cộng của trường hoặc quán cafe để demo 3 laptop với nhau.  
-> **Lý do:** Wi-Fi công cộng luôn bật tính năng **"AP Isolation"** (Cách ly thiết bị để tránh nghe lén). Tính năng này sẽ chặn các laptop không cho kết nối hay ping thấy nhau, dẫn đến lỗi *Connection Timeout / Connection Refused*.
+> **TRÁNH BẪY WI-FI CÔNG CỘNG ("AP Isolation"):**  
+> Không sử dụng Wi-Fi công cộng của trường hoặc quán cafe để kết nối các laptop với nhau vì Access Point thường bật *Client/AP Isolation*, khiến các laptop không ping hoặc kết nối TCP sang nhau được.
 
-### Giải pháp kết nối an toàn 100%:
-* Dùng **1 điện thoại di động bật tính năng "Điểm phát sóng cá nhân" (Mobile Hotspot)** (hoặc 1 cục phát Wi-Fi mini).
-* Cả 2 hoặc 3 chiếc laptop của các thành viên cùng kết nối vào mạng Wi-Fi phát từ điện thoại này.
-* *(Ghi chú: Điện thoại không cần bật 4G/Internet; chỉ cần phát sóng Wi-Fi để cấp phát cùng dải IP nội bộ LAN như `192.168.43.x`).*
+### Cách kết nối ổn định 100%:
+- Dùng **1 điện thoại bật Điểm phát sóng cá nhân (Mobile Hotspot)** hoặc 1 bộ phát Wi-Fi cục bộ (không cần bật 4G/Internet, chỉ cần cấp chung dải IP LAN như `192.168.43.x` / `172.20.10.x`).
+- Kết nối cả **3–4 laptop** vào cùng mạng Wi-Fi này (Laptop 1 đóng vai Máy chủ Server + Admin/Client).
 
 ---
 
-## 2. PHÂN VAI 3 LAPTOP TRONG BUỔI BẢO VỆ
+## 2. DANH SÁCH TÀI KHOẢN DEMO & PHÂN VAI TRÊN 3–4 LAPTOP
 
-| Thiết bị | Vai trò hệ thống | Tài khoản demo | Mục đích kịch bản |
+Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **`123456`** (riêng tài khoản quản trị seed trên SQLite Server là `admin` / `Admin@123`, còn tài khoản đăng nhập UI mặc định là bảng dưới):
+
+| Thiết bị | Vai trò | Tài khoản / Mật khẩu | Vai trò trong kịch bản Demo |
 | :--- | :--- | :--- | :--- |
-| **Laptop 1** *(Chạy Server)* | **MÁY CHỦ + GIẢNG VIÊN** | `gv_demo01`<br>Mật khẩu: `123456` | Khởi chạy `DauChat.Server.exe`. Đăng nhập Giảng viên: gửi đề bài CAD 30MB, ghim thông báo thi. |
-| **Laptop 2** | **SINH VIÊN 1** | `2351220198`<br>Mật khẩu: `123456` | Bùi Trần Nhật Hưng (K23 CNTT). Nhận đề, chat 1-1, xuất bản vẽ. Đóng vai rời máy phòng Lab cũ. |
-| **Laptop 3** | **SINH VIÊN 2** | `2351220205`<br>Mật khẩu: `123456` | Lê Thị Thu Hà (K23 CNTT). Nhận đề, nộp đồ án. Sau đó đăng nhập lại nick bạn Hưng để demo **Đồng bộ đa máy qua LAN**. |
+| **Laptop 1** *(Máy chủ)* | **SERVER + ADMIN / GIÁM SÁT** | Chạy `DauChat.Server.exe`<br>UI: `admin` / `123456` | Chạy Socket Server (`9050`) & Hybrid Hub (`9051`). Mở UI Admin → **Quản trị hệ thống → Giám sát Server** xem luồng **`Console Server (Live CMD)`** trực tiếp. |
+| **Laptop 2** | **GIẢNG VIÊN** | `gv_demo01` / `123456`<br>*(ThS. Nguyễn Văn Minh)* | Ghim thông báo lớp `23CT1`, nhắn tin phòng & 1-1, kéo thả gửi tài liệu / bản vẽ CAD cho lớp. Làm nguồn phát **Tầng 1 (Peer-Relay)** khi còn Online. |
+| **Laptop 3** | **SINH VIÊN 1 (Thiết bị A)** | `2351220198` / `123456`<br>*(Bùi Trần Nhật Hưng)* | Thành viên lớp `23CT1` (`room_ltm`). Nhận tin nhắn real-time, bấm **Mở file** để chứng minh tải qua **Tầng 1 Peer-Relay**, nhắn phản hồi. |
+| **Laptop 4** *(hoặc tái sử dụng Lap 3)* | **SINH VIÊN 2 → ĐA THIẾT BỊ** | Ban đầu: `2351220205` / `123456` *(Lê Thị Thu Hà, chưa gán lớp)*<br>Sau đó: đăng nhập `2351220198` | Ban đầu nhập mã tham gia lớp **`23CT1-LTM5`** để gia nhập lớp `23CT1`. Sau đó đăng nhập cùng tài khoản **`2351220198`** để demo **Zalo-Style Đa thiết bị (Auto-Merge & Tầng 2 Hot-Cache)**. |
+
+*(Nếu chỉ có 3 laptop: Laptop 1 vừa chạy `DauChat.Server.exe` + mở UI `admin` hoặc `gv_demo01`, Laptop 2 chạy `gv_demo01` / `2351220198`, Laptop 3 chạy `2351220205` rồi chuyển sang `2351220198`.)*
 
 ---
 
-## 3. CÁC BƯỚC THIẾT LẬP CHI TIẾT TRƯỚC GIỜ BẢO VỆ
+## 3. THIẾT LẬP MẠNG & TƯỜNG LỬA TRƯỚC KHI CHẠY (BẮT BUỘC)
 
-### Bước 1: Cấu hình trên Laptop 1 (Máy chủ Server)
-1. **Lấy địa chỉ IPv4:**
-   - Bấm tổ hợp `Windows + R`, gõ `cmd` và bấm Enter.
-   - Nhập lệnh: `ipconfig`
-   - Tìm đến card mạng Wi-Fi (ví dụ: `Wireless LAN adapter Wi-Fi`), ghi nhớ dòng **IPv4 Address** (Ví dụ: `192.168.43.105`).
-2. **Cấu hình Windows Defender Firewall (Rất quan trọng):**
-   - Vào `Control Panel` > `Windows Defender Firewall` > `Allow an app or feature through Windows Defender Firewall`.
-   - Tìm đến `DauChat.Server.exe` hoặc mở port `5050` TCP.
-   - Hoặc đơn giản: Lần đầu chạy Server, khi Windows hiện popup hỏi phân quyền mạng, **tích chọn cả Private và Public Networks** rồi bấm **Allow access**.
-3. **Chạy Server:**
-   - Chạy file: `DauChat.Server\bin\Debug\net10.0\DauChat.Server.exe`.
-   - Màn hình console xuất hiện dòng:
-     `[Server] TcpListener đang lắng nghe tại Cổng 5050...`
+### Bước 1: Chuẩn bị trên Laptop 1 (Máy chạy Server)
+1. **Biên dịch phiên bản mới nhất:**
+   ```powershell
+   dotnet build e:\DAU-Chat-Team5\DauChat.sln
+   ```
+2. **Lấy địa chỉ IPv4 LAN của Laptop 1:**
+   - Nhấn `Win + R` → gõ `cmd` → nhập `ipconfig`.
+   - Xem mục `Wireless LAN adapter Wi-Fi`, ghi lại dòng **IPv4 Address** (ví dụ: `192.168.43.105`).
+3. **Mở tường lửa Windows cho 2 cổng TCP `9050` và `9051`:**
+   - **Cổng `9050`**: Socket TCP chính (`NetworkService` — truyền gói chat, đăng nhập, heartbeat, telemetry log).
+   - **Cổng `9051`**: Kênh **Hybrid Sync Hub** (đồng bộ đa thiết bị Merge, Peer-Relay Chunk 64KB, Hot-Cache TTL 24h & stream CMD Server Log cho Admin UI).
+   - Mở PowerShell bằng quyền **Administrator** trên Laptop 1 và chạy 1 lệnh sau:
+     ```powershell
+     New-NetFirewallRule -DisplayName "DAU Chat Server (9050-9051)" -Direction Inbound -LocalPort 9050,9051 -Protocol TCP -Action Allow
+     ```
+4. **Khởi chạy `DauChat.Server.exe`:**
+   - Chạy file: `DauChat.Server\bin\Debug\net10.0\DauChat.Server.exe` (hoặc chạy `Run_DAU_Chat_Demo.bat` nếu test trên 1 máy).
+   - Trên màn hình console UTF-8 sẽ hiện lần lượt:
+     - `[INIT          ] Metadata SQLite đã sẵn sàng (admin / Admin@123).`
+     - `[HYBRID_HUB    ] Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL 24h) đang mở tại cổng 9051.`
+     - `[SOCKET        ] Socket Server đang lắng nghe tại 127.0.0.1:9050.`
+     - `[READY         ] TV3 Metadata + TV5 Vault Handler đã đăng ký. Đang chờ kết nối từ Client...`
+   - Log cũng được lưu liên tục theo ngày tại `DauChat.Server\bin\Debug\net10.0\Data\Logs\server-YYYY-MM-DD.log`.
 
 ---
 
-### Bước 2: Cấu hình trên Laptop 2 & Laptop 3 (Máy Client)
-1. Mở ứng dụng: `DauChat.Client.UI\bin\Debug\net10.0-windows\DauChat.Client.UI.exe`.
-2. Tại màn hình Đăng nhập:
-   - Nhấp vào nút màu đỏ: **[ Máy chủ TCP ]** (ngay bên cạnh ô Ghi nhớ).
-   - Nhập thông tin kết nối tới Laptop 1:
-     - **Địa chỉ IP Máy chủ:** Nhập đúng IP Laptop 1 đã lấy ở Bước 1 (Ví dụ: `192.168.43.105`).
-     - **Cổng TCP:** `5050`.
-3. Nhấp chọn tài khoản nhanh tương ứng hoặc nhập MSSV/Mật khẩu để đăng nhập.
+### Bước 2: Chuẩn bị trên các Laptop Client (Laptop 2, 3, 4)
+1. Chép (hoặc build trên từng máy) toàn bộ thư mục xuất bản / debug:
+   - `DauChat.Client.UI\bin\Debug\net10.0-windows\` (chứa `DauChat.Client.UI.exe` và các `.dll` đi kèm; các máy cần cài sẵn **.NET 10.0 Desktop Runtime**).
+2. Mở **`DauChat.Client.UI.exe`** trên từng laptop:
+   - Tại màn hình Đăng nhập, nhấn nút **`[ Máy chủ TCP ]`** (nằm ở dòng cấu hình bên dưới).
+   - Nhập **Địa chỉ IP Máy chủ:** IPv4 của Laptop 1 (ví dụ `192.168.43.105`).
+   - Nhập **Cổng TCP:** **`9050`** *(ứng dụng tự động suy ra cổng Hybrid Hub là `9050 + 1 = 9051`)*.
+   - Nhập tài khoản / mật khẩu tương ứng ở Bảng Mục 2 và nhấn **Đăng nhập vào DAU Chat**.
 
 ---
 
-## 4. KỊCH BẢN DIỄN DEMO TRƯỚC HỘI ĐỒNG (3 - 5 PHÚT)
+## 4. KỊCH BẢN DEMO HOÀN CHỈNH TRƯỚC HỘI ĐỒNG (4–6 PHÚT)
 
-### 🎬 Màn 1: Tốc độ thời gian thực của Socket TCP (Real-time Broadcast)
-- **Hành động:** Trên Laptop 1 (Giảng viên), nhập tin nhắn:  
-  *"🔔 Thông báo lớp 23CT1: Lịch nộp đồ án môn Lập trình mạng vào 15/01/2027 tại phòng A101"* và bấm **Ghim tin nhắn**.
-- **Quan sát:** Trên Laptop 2 và Laptop 3 lập tức nảy chuông thông báo, thanh banner ghim trên đầu đổi sang tin thông báo mới mà **không có độ trễ (< 1ms)**.
-
-### 🎬 Màn 2: Truyền tệp đồ án nặng (Bản vẽ CAD / PDF 30MB)
-- **Hành động:** Giảng viên kéo thả file bản vẽ `MatBang_DoAn.dwg` vào ô chat của lớp `23CT1` và bấm Gửi.
-- **Quan sát:**
-  - Thẻ tệp lập tức hiện trên Laptop 2 & Laptop 3 với đầy đủ tên, dung lượng, mã băm SHA-256.
-  - Trên Laptop 2, bấm nút **"Mở file"** -> Tệp được kéo từ mạng LAN về trong chớp mắt và mở trực tiếp bằng phần mềm mặc định của máy.
-  - Bấm nút **"Lưu về máy"** -> Bật cửa sổ Windows SaveFileDialog để lưu vào thư mục mong muốn.
-  - *Điểm nhấn thuyết trình:* Thuyết minh cho thầy cô rằng file lớn được xẻ thành các **Chunk 64KB** truyền qua Socket Stream và kiểm tra toàn vẹn bằng **SHA-256**, ổ cứng Server không bị quá tải.
-
-### 🎬 Màn 3: Đổi máy phòng Lab & Đồng bộ qua Socket LAN (Cú chốt ăn điểm)
+### Màn 1: Quản trị Server trực tiếp từ Admin UI & Kết nối đa máy (1 phút)
 - **Hành động:**
-  - Sinh viên 1 (Laptop 2) bấm **Đăng xuất**. App hiện xác nhận: *"Đẩy dữ liệu phiên làm việc lên Server LAN?"* -> Bấm **Đồng ý**.
-  - Sang Laptop 3 (coi như bạn Hưng sang máy phòng Lab khác), đăng nhập tài khoản `2351220198`.
-  - Màn hình lập tức hiện hộp thoại:  
-    *"Phát hiện bản dữ liệu trò chuyện của bạn trên Server LAN. Bạn có muốn đồng bộ về máy này để tiếp tục làm việc không?"*
-  - Bấm **"Đồng bộ ngay qua mạng LAN"**.
-- **Quan sát:** Chỉ trong **0.3 giây**, toàn bộ lịch sử tin nhắn của bạn Hưng hiện ra đầy đủ trên Laptop 3 mà **hoàn toàn không cần cắm USB hay xuất file zip thủ công**!
+  1. Trên Laptop 1, mở `DauChat.Client.UI.exe` và đăng nhập `admin` / `123456`.
+  2. Vào **Quản trị hệ thống** → tab **Giám sát Server**, kéo xuống khung **`Console Server (Live CMD)`**.
+  3. Lần lượt đăng nhập `gv_demo01` trên Laptop 2 và `2351220198` trên Laptop 3.
+  4. *(Tùy chọn)* Trên Laptop 1 (`admin`), tạo thử 1 tài khoản mới hoặc khóa/mở khóa tài khoản — ngay lập tức Laptop 2, 3 đồng bộ danh sách tài khoản mới mà không cần khởi động lại Server.
+- **Điểm nhấn thuyết minh:**
+  - Khung **Console Server (Live CMD)** đọc trực tiếp luồng sự kiện từ cửa sổ lệnh `DauChat.Server` qua kênh TCP `9051` (tự làm mới mỗi 2 giây), hiển thị rõ từng máy kết nối `[HUB_PEER_ON]`, `[PKT:PresenceBroadcast]`, `[ZALO_SYNC]`.
+
+---
+
+### Màn 2: Chat thời gian thực, Ghim thông báo & Gia nhập lớp bằng mã (1.5 phút)
+- **Hành động:**
+  1. Trên **Laptop 4** (tài khoản `2351220205` — chưa có trong lớp `23CT1`), bấm **`Tham gia bằng mã`** và nhập mã lớp **`23CT1-LTM5`**.
+  2. Trên **Laptop 2** (`gv_demo01`), vào phòng **`Lập trình mạng • 23CT1`**, gõ thông báo *"Lịch nộp đồ án Lập trình mạng: thứ 6 tuần này tại phòng A101"* → **Gửi** → bấm **Ghim thông báo**.
+  3. Chat 1-1 giữa `gv_demo01` (Laptop 2) và `2351220198` (Laptop 3), thử **Thu hồi tin nhắn**.
+- **Quan sát:**
+  - Thông báo ghim, tin nhắn mới và trạng thái thu hồi đồng bộ tức thì (`SYNC_NOTIFY`) sang tất cả laptop trong phòng.
+
+---
+
+### Màn 3: Truyền tệp theo kiến trúc **Hybrid 2 tầng (Peer-Relay Tầng 1 → Hot-Cache Tầng 2)** (2 phút)
+
+Đây là phần giải quyết triệt để bài toán *Local-First nhưng vẫn mở được file trên nhiều thiết bị mà Server không lưu trữ vĩnh viễn*:
+
+1. **Pha A — Tầng 1 Peer-Relay (RAM-to-RAM khi máy nguồn còn Online):**
+   - **Hành động:** Trên **Laptop 2** (`gv_demo01`), kéo thả hoặc chọn gửi 1 tệp PDF / ảnh / bản vẽ (ví dụ `DeTai_DAUChat.pdf`) vào phòng `23CT1`. Sau đó trên **Laptop 3** (`2351220198`), bấm **Mở file** (hoặc **Lưu về máy**).
+   - **Quan sát:**
+     - Laptop 3 tự động kéo tệp theo từng **Chunk 64KB** kiểm tra khớp **SHA-256** và mở ngay trên máy.
+     - Trên Console Server / Admin **`Console Server (Live CMD)`** xuất hiện dòng:
+       `[HYBRID_T1] Peer-Relay RAM-to-RAM: Gọi 'DeTai_DAUChat.pdf' từ u_gv_demo01@LAPTOP-... -> u_sv_230001@... (0 KB đọc từ ổ Server)`
+     - Lúc này **Server đóng vai trò điều phối dây chuyền** giữa máy đang giữ file và máy cần mở.
+
+2. **Pha B — Đóng toàn bộ máy nguồn & Kiểm chứng Tầng 2 Hot-Cache (TTL 24h):**
+   - **Hành động:** Tắt hẳn ứng dụng Client trên **Laptop 2** (`gv_demo01`) và **Laptop 3** (`2351220198`) *(hoặc bấm **Đăng xuất** trên Laptop 3)*. Đảm bảo cả 2 máy từng giữ tệp đều đã **Offline**.
+   - Tiếp theo, trên **Laptop 4** (hoặc mở lại app trên Laptop 3/một máy sạch chưa từng có tệp trong `LocalData`), đăng nhập tài khoản **`2351220198`**.
+   - Vào lại phòng `23CT1` và bấm **Mở file** `DeTai_DAUChat.pdf`.
+   - **Quan sát:**
+     - Tệp vẫn tải về thành công, không bị lỗi "mất đường dẫn local" hay "file hết hạn"!
+     - Trên Console Server hiện rõ:
+       `[HYBRID_T2] Hot-Cache Fallback -> u_sv_230001@...: DeTai_DAUChat.pdf (còn TTL 24.0h)`
+   - **Điểm nhấn thuyết minh:**
+     - Server chỉ lưu bản đệm tạm theo **mã băm SHA-256 (Content-Addressed Storage)** trong `ServerData/HotCache/` (chống trùng lặp, **tự động hết hạn sau TTL 24 giờ** hoặc dọn theo ngưỡng **LRU 1 GB**), nên vẫn giữ đúng nguyên tắc *"Server không lưu trữ dữ liệu chat & file lâu dài như CSDL truyền thống"*.
+
+---
+
+### Màn 4: Đồng bộ Đa thiết bị kiểu Zalo — Hợp nhất (Merge) & Dọn Local Cache (1.5 phút)
+- **Hành động:**
+  1. Để **2 laptop (Laptop 3 & Laptop 4) đăng nhập CÙNG 1 tài khoản `2351220198` cùng một lúc** (giống Zalo PC + Điện thoại).
+  2. Trên Laptop 3 nhắn một tin mới trong phòng `23CT1` hoặc nhắn 1-1 cho giảng viên; đồng thời trên Laptop 4 nhắn một tin khác.
+  3. Mở mục **Lưu trữ & Đồng bộ** trên Laptop 3 → quan sát thẻ **Đồng bộ Đa thiết bị LAN (Hybrid 2 tầng)** và thẻ **Bộ nhớ đệm Tệp cục bộ (Local Cache)**:
+     - Bấm **`Xóa bộ nhớ đệm tệp trên máy này`** → dung lượng tệp tải về trong `LocalData` được giải phóng ngay, nhưng lịch sử tin nhắn vẫn còn nguyên; quay lại phòng chat bấm **Mở file** → máy lại tự động kéo lại tệp qua Tầng 1 (nếu Laptop 4 đang mở và giữ tệp) hoặc Tầng 2 Hot-Cache!
+- **Quan sát:**
+  - Khi đăng nhập trên thiết bị mới, hệ thống **tự động Pull & Merge** theo `MessageId` / `FileId` (không hiện bảng ép ghi đè, không cần xuất/nhập file `.ZIP` thủ công).
+  - Tin nhắn từ cả Laptop 3 và Laptop 4 đều hiển thị đồng nhất theo thời gian thực trên cả hai máy mà không làm mất dữ liệu của nhau.
 
 ---
 
 ## 5. XỬ LÝ SỰ CỐ NHANH KHI DEMO (TROUBLESHOOTING)
 
-| Lỗi thường gặp | Nguyên nhân | Cách xử lý trong 10 giây |
+| Lỗi thường gặp | Nguyên nhân | Cách xử lý nhanh |
 | :--- | :--- | :--- |
-| **"Không thể kết nối đến máy chủ"** | Nhập sai IP của Laptop 1 hoặc kết nối khác Wi-Fi. | Mở `cmd` gõ `ipconfig` xem lại IP Laptop 1. Đảm bảo cả 3 laptop đang bắt chung 1 điểm Wi-Fi Hotspot. |
-| **"Connection Timed Out"** | Windows Firewall trên Laptop 1 đang chặn cổng `5050`. | Vào Windows Firewall tắt tạm Private Network, hoặc gõ lệnh PowerShell quyền Admin trên Laptop 1:<br>`New-NetFirewallRule -DisplayName "DAU Chat Port" -Direction Inbound -LocalPort 5050 -Protocol TCP -Action Allow` |
-| **Cổng 5050 bị chiếm** | Server lần trước chưa tắt hẳn còn chạy ngầm. | Mở Task Manager tắt tiến trình `DauChat.Server.exe`, sau đó mở lại. |
+| **"Không kết nối được tới máy chủ DAU Chat tại IP:9050"** | Sai IPv4 của Laptop 1, khác mạng Wi-Fi, hoặc Firewall chặn cổng `9050`/`9051`. | Chạy `ipconfig` trên Laptop 1 kiểm tra lại IPv4; chạy lệnh PowerShell quyền Admin:<br>`New-NetFirewallRule -DisplayName "DAU Chat Server (9050-9051)" -Direction Inbound -LocalPort 9050,9051 -Protocol TCP -Action Allow` |
+| **Admin UI báo `OFFLINE` ở khung `Console Server (Live CMD)`** | Cổng `9051` trên Laptop 1 đang bị Firewall chặn hoặc `DauChat.Server.exe` chưa chạy. | Đảm bảo mở cả 2 cổng `9050,9051` TCP trên Firewall Laptop 1 và kiểm tra dòng `[HYBRID_HUB] ... cổng 9051` trên console Server. |
+| **Chat / Tệp không thấy qua máy khác dù Server đang bật** | Máy Client vẫn đang kết nối vào `127.0.0.1` thay vì IP LAN của Laptop 1. | Ở màn hình Đăng nhập Client, bấm **`Máy chủ TCP`** và nhập đúng IPv4 của Laptop 1 (không để `127.0.0.1` trên Laptop 2/3/4). |
+| **Báo lỗi *"Tệp đã hết hạn trên bộ nhớ đệm Server..."*** | Cả máy gửi/máy từng tải đều đang Offline **VÀ** tệp chưa kịp đệm xong vào `HotCache` (hoặc đã quá TTL/bị dọn). | Kiểm tra Laptop 2 đã mở lại chưa (nếu mở lại sẽ tự phục hồi qua Tầng 1 Peer-Relay), hoặc vào **Lưu trữ & Đồng bộ** trên máy đang giữ tệp bấm **`Đẩy Hot-Cache`**. |
+| **Khởi động Server báo lỗi cổng `9050`/`9051` đang được sử dụng** | Phiên `DauChat.Server.exe` cũ vẫn còn chạy ngầm. | Mở Task Manager đóng `DauChat.Server.exe` cũ (hoặc chạy `taskkill /IM DauChat.Server.exe /F`) rồi mở lại. |
 
 ---
-*DAU Chat • Đồ án Lập trình mạng C# .NET 10 • Khoa CNTT Trường ĐH Kiến trúc Đà Nẵng*
+*DAU Chat • Đồ án Lập trình mạng C# .NET 10 • Khoa CNTT Trường Đại học Kiến trúc Đà Nẵng*

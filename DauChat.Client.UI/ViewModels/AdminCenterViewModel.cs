@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using DauChat.Client.UI.Infrastructure;
 using DauChat.Client.UI.Models;
 using DauChat.Client.UI.Services;
@@ -51,6 +52,12 @@ public sealed class AdminCenterViewModel : ObservableObject
     private List<AccountItemModel> _allUsers = new();
     private List<ClassItemModel> _allClasses = new();
     private List<RoomItemModel> _allRooms = new();
+
+    private readonly DispatcherTimer _serverLogTimer;
+    private string _serverConsoleText = "Đang chờ kết nối log từ DauChat.Server...";
+    private string _serverLogSourceBadge = "OFFLINE";
+    private bool _isServerLogLive;
+    private bool _autoRefreshServerLog = true;
 
     public AdminCenterViewModel(
         Action<string> notify,
@@ -150,6 +157,27 @@ public sealed class AdminCenterViewModel : ObservableObject
         ApplyServerConfigCommand = new AsyncRelayCommand(ApplyServerConfigAsync);
         CleanupPendingQueueCommand = new AsyncRelayCommand(CleanupPendingQueueAsync);
         KickClientCommand = new AsyncRelayCommand(KickClientAsync);
+        RefreshServerConsoleCommand = new AsyncRelayCommand(RefreshServerConsoleAsync);
+        CopyServerLogCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrEmpty(ServerConsoleText))
+            {
+                Clipboard.SetText(ServerConsoleText);
+                _notify("Đã sao chép log CMD Server vào Clipboard.");
+            }
+        });
+
+        _serverLogTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(2)
+        };
+        _serverLogTimer.Tick += async (_, _) =>
+        {
+            if (ActiveTab == AdminSubTab.ServerMonitoring && AutoRefreshServerLog)
+            {
+                await RefreshServerConsoleAsync();
+            }
+        };
 
         ClientServiceHost.Current.Network.ConnectionLogAdded += (_, _) =>
         {
@@ -189,11 +217,67 @@ public sealed class AdminCenterViewModel : ObservableObject
     public ICommand ApplyServerConfigCommand { get; }
     public ICommand CleanupPendingQueueCommand { get; }
     public ICommand KickClientCommand { get; }
+    public ICommand RefreshServerConsoleCommand { get; }
+    public ICommand CopyServerLogCommand { get; }
+
+    public string ServerConsoleText
+    {
+        get => _serverConsoleText;
+        private set => SetProperty(ref _serverConsoleText, value);
+    }
+
+    public string ServerLogSourceBadge
+    {
+        get => _serverLogSourceBadge;
+        private set => SetProperty(ref _serverLogSourceBadge, value);
+    }
+
+    public bool IsServerLogLive
+    {
+        get => _isServerLogLive;
+        private set => SetProperty(ref _isServerLogLive, value);
+    }
+
+    public bool AutoRefreshServerLog
+    {
+        get => _autoRefreshServerLog;
+        set
+        {
+            if (SetProperty(ref _autoRefreshServerLog, value))
+            {
+                if (value && ActiveTab == AdminSubTab.ServerMonitoring)
+                {
+                    _serverLogTimer.Start();
+                }
+                else
+                {
+                    _serverLogTimer.Stop();
+                }
+            }
+        }
+    }
 
     public AdminSubTab ActiveTab
     {
         get => _activeTab;
-        set => SetProperty(ref _activeTab, value);
+        set
+        {
+            if (SetProperty(ref _activeTab, value))
+            {
+                if (value == AdminSubTab.ServerMonitoring)
+                {
+                    _ = RefreshServerConsoleAsync();
+                    if (AutoRefreshServerLog)
+                    {
+                        _serverLogTimer.Start();
+                    }
+                }
+                else
+                {
+                    _serverLogTimer.Stop();
+                }
+            }
+        }
     }
 
     public string AccountSearchQuery
@@ -412,6 +496,18 @@ public sealed class AdminCenterViewModel : ObservableObject
         {
             ConnectionLogs.Add(l);
         }
+
+        await RefreshServerConsoleAsync();
+    }
+
+    private async Task RefreshServerConsoleAsync()
+    {
+        var (isLive, badge, lines) = await ClientServiceHost.Current.DemoNetwork.GetServerConsoleLogsAsync(250);
+        IsServerLogLive = isLive;
+        ServerLogSourceBadge = badge;
+        ServerConsoleText = lines.Count == 0
+            ? "Chưa có dòng log nào từ DauChat.Server."
+            : string.Join(Environment.NewLine, lines);
     }
 
     private void ApplyUserFilter()

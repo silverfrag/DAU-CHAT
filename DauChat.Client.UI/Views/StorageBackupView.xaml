@@ -29,12 +29,12 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
-                    <TextBlock Text="DỮ LIỆU LOCAL-FIRST"
+                    <TextBlock Text="ZALO-STYLE HYBRID SYNC &amp; LOCAL-FIRST"
                                FontSize="10.5"
                                FontWeight="Bold"
                                Foreground="{StaticResource DauRedTextBrush}"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="Lưu trữ &amp; sao lưu"
+                    <TextBlock Text="Lưu trữ &amp; Đồng bộ Đa thiết bị LAN"
                                FontSize="20"
                                FontWeight="Bold"
                                Foreground="{StaticResource TextPrimaryBrush}"
@@ -196,9 +196,9 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Cột phải: Sao lưu .ZIP & Dọn rác Oldest-first -->
+                    <!-- Cột phải: Đồng bộ Hybrid 2 tầng & Quản lý Cache cục bộ -->
                     <StackPanel Grid.Column="2">
-                        <!-- Thẻ Đồng bộ Mạng LAN qua Socket (Tủ Vault Server) -->
+                        <!-- Thẻ Đồng bộ Đa thiết bị LAN (Zalo Hybrid 2 tầng) -->
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
@@ -206,79 +206,70 @@
                                         <Path Data="{StaticResource IconServer}" Stroke="{StaticResource BlueBrush}" StrokeThickness="2" Width="20" Height="20" Stretch="Uniform" />
                                     </Border>
                                     <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="Đồng bộ Đa máy qua Mạng LAN" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Đồng bộ Đa thiết bị LAN (Hybrid 2 tầng)" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                                         <TextBlock Text="{Binding LanSyncStatusText}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </StackPanel>
 
-                                <TextBlock Text="Đẩy hoặc kéo trực tiếp dữ liệu trò chuyện qua luồng TCP Socket Server trường (không cần USB hay tệp zip thủ công)."
+                                <TextBlock Text="Lịch sử chat &amp; danh mục tệp tự động Hợp nhất (Merge) theo tài khoản giữa nhiều laptop. Tệp đính kèm ưu tiên truyền dây chuyền từ thiết bị Online (Tầng 1) hoặc bộ đệm Hot-Cache TTL 24h (Tầng 2) — không cần tệp .ZIP thủ công."
                                            FontSize="12"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextWrapping="Wrap"
+                                           LineHeight="17"
                                            Margin="0,0,0,14" />
 
                                 <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="1.2*" />
                                         <ColumnDefinition Width="10" />
-                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="0.8*" />
                                     </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" Style="{StaticResource SoftSlateButtonStyle}"
+                                    <Button Grid.Column="0" Style="{StaticResource PrimaryButtonStyle}"
+                                            Background="{StaticResource BlueBrush}"
+                                            Command="{Binding SyncMergeNowCommand}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="{StaticResource IconRefresh}" Stroke="White" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
+                                            <TextBlock Text="Đồng bộ &amp; Hợp nhất" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold" Foreground="White" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="2" Style="{StaticResource SoftSlateButtonStyle}"
                                             Command="{Binding PushLanSyncCommand}">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Data="{StaticResource IconUpload}" Stroke="{StaticResource TextBodyBrush}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
-                                            <TextBlock Text="Đẩy lên LAN" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}"
-                                            Background="{StaticResource BlueBrush}"
-                                            Command="{Binding PullLanSyncCommand}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Data="{StaticResource IconDownload}" Stroke="White" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
-                                            <TextBlock Text="Kéo từ LAN về" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold" Foreground="White" />
+                                            <TextBlock Text="Đẩy Hot-Cache" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Button>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
+                        <!-- Bộ nhớ đệm tệp cục bộ (Thay cho Sao lưu .ZIP thủ công) -->
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
                             <StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                                     <Border Width="42" Height="42" CornerRadius="12" Background="{StaticResource DauRedSoftBrush}">
                                         <Path Data="{StaticResource IconArchive}" Stroke="{StaticResource DauRedTextBrush}" StrokeThickness="1.9" Width="20" Height="20" Stretch="Uniform" />
                                     </Border>
                                     <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="Sao lưu &amp; Khôi phục (.ZIP)" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="{Binding LastBackupLabel}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
+                                        <TextBlock Text="Bộ nhớ đệm Tệp cục bộ (Local Cache)" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding LocalCacheStatusText}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </StackPanel>
 
-                                <TextBlock Text="Đóng gói tin nhắn .jsonl, file_manifest và trang HTML trực quan để lưu trữ hoặc mang sang máy khác."
+                                <TextBlock Text="Các tệp đã mở trên máy này được lưu đệm trong LocalData để truy cập nhanh. Xóa cache sẽ giải phóng dung lượng máy hiện tại mà vẫn giữ nguyên tin nhắn; khi cần bạn có thể tải lại từ máy khác hoặc Hot-Cache Server."
                                            FontSize="12"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextWrapping="Wrap"
+                                           LineHeight="17"
                                            Margin="0,0,0,14" />
 
-                                <!-- Tùy chọn đính kèm toàn bộ tệp cục bộ -->
-                                <Border Background="{StaticResource SurfaceInputBrush}" CornerRadius="8" Padding="12" Margin="0,0,0,16">
-                                    <StackPanel>
-                                        <CheckBox IsChecked="{Binding IncludeFilesWithBackup}"
-                                                  Content="Đính kèm toàn bộ tệp cục bộ (Gói ZIP đầy đủ)"
-                                                  FontWeight="SemiBold" FontSize="12.5" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Nén kèm toàn bộ tệp đính kèm đã tải vào gói .ZIP (dung lượng lớn hơn, khuyên dùng khi chuyển máy). Mặc định chỉ sao lưu lịch sử chat và file HTML xem trực tiếp (dung lượng nhẹ &amp; tốc độ nhanh)."
-                                                   FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="22,4,0,0" LineHeight="16" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}"
+                                        Command="{Binding ClearLocalCacheCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource IconTrash}" Stroke="{StaticResource DangerTextBrush}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
+                                        <TextBlock Text="Xóa bộ nhớ đệm tệp trên máy này" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource DangerTextBrush}" />
                                     </StackPanel>
-                                </Border>
-
-                                <Button Style="{StaticResource PrimaryButtonStyle}"
-                                        Content="Tạo bản sao lưu .ZIP"
-                                        Command="{Binding ExportBackupZipCommand}" />
-
-                                <Button Margin="0,10,0,0"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        Content="Khôi phục từ tệp .ZIP"
-                                        Command="{Binding RestoreBackupZipCommand}" />
+                                </Button>
                             </StackPanel>
                         </Border>
 

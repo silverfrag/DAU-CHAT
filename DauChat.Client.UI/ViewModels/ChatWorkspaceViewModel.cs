@@ -108,17 +108,56 @@ public sealed class ChatWorkspaceViewModel : ObservableObject
         OpenFileCommand = new AsyncRelayCommand(async param =>
         {
             var path = string.Empty;
+            string? fileId = null;
+            MessageItemModel? targetMsg = null;
+            FileItemModel? targetFile = null;
+
             if (param is MessageItemModel msg)
             {
+                targetMsg = msg;
+                fileId = msg.AttachmentFileId;
                 path = ResolveAttachmentLocalPath(msg.LocalFilePath, msg.AttachmentFileId) ?? string.Empty;
             }
             else if (param is FileItemModel f)
             {
+                targetFile = f;
+                fileId = f.FileId;
                 path = f.LocalFullPath;
             }
 
+            if ((string.IsNullOrWhiteSpace(path) || !File.Exists(path)) &&
+                !string.IsNullOrWhiteSpace(fileId) &&
+                ClientServiceHost.Current.AuthRoom.CurrentUser is { } currentUser)
+            {
+                _notify("Đang tải tệp qua mạng LAN (Hybrid Peer-Relay / Hot-Cache)...");
+                var fetchRes = await ClientServiceHost.Current.DemoFileStorage.EnsureFileAvailableLocallyAsync(
+                    currentUser.UserId,
+                    fileId,
+                    path);
+                if (!fetchRes.Success || string.IsNullOrWhiteSpace(fetchRes.Data))
+                {
+                    _notify(fetchRes.Message);
+                    return;
+                }
+
+                path = fetchRes.Data;
+                if (targetMsg is not null)
+                {
+                    targetMsg.LocalFilePath = path;
+                    targetMsg.HasImagePreview = Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp";
+                }
+                if (targetFile is not null)
+                {
+                    targetFile.LocalFullPath = path;
+                }
+                _notify(fetchRes.Message);
+            }
+
             var res = await ClientServiceHost.Current.FileStorage.OpenLocalFileAsync(path);
-            _notify(res.Message);
+            if (!res.Success)
+            {
+                _notify(res.Message);
+            }
         });
         ToggleMuteCommand = new RelayCommand(() =>
         {
@@ -877,21 +916,55 @@ public sealed class ChatWorkspaceViewModel : ObservableObject
     {
         var path = string.Empty;
         var fileName = string.Empty;
+        string? fileId = null;
+        MessageItemModel? targetMsg = null;
+        FileItemModel? targetFile = null;
 
         if (param is MessageItemModel msg)
         {
+            targetMsg = msg;
+            fileId = msg.AttachmentFileId;
             path = ResolveAttachmentLocalPath(msg.LocalFilePath, msg.AttachmentFileId) ?? string.Empty;
             fileName = msg.AttachmentFileName ?? Path.GetFileName(path);
         }
         else if (param is FileItemModel f)
         {
+            targetFile = f;
+            fileId = f.FileId;
             path = f.LocalFullPath;
             fileName = f.FileName;
         }
 
+        if ((string.IsNullOrWhiteSpace(path) || !File.Exists(path)) &&
+            !string.IsNullOrWhiteSpace(fileId) &&
+            ClientServiceHost.Current.AuthRoom.CurrentUser is { } currentUser)
+        {
+            _notify("Đang kéo tệp về từ máy nguồn / Server Hot-Cache...");
+            var fetchRes = await ClientServiceHost.Current.DemoFileStorage.EnsureFileAvailableLocallyAsync(
+                currentUser.UserId,
+                fileId,
+                path);
+            if (!fetchRes.Success || string.IsNullOrWhiteSpace(fetchRes.Data))
+            {
+                _notify(fetchRes.Message);
+                return;
+            }
+            path = fetchRes.Data;
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = Path.GetFileName(path);
+            if (targetMsg is not null)
+            {
+                targetMsg.LocalFilePath = path;
+                targetMsg.HasImagePreview = Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp";
+            }
+            if (targetFile is not null)
+            {
+                targetFile.LocalFullPath = path;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            _notify("Tệp chưa sẵn sàng hoặc đã bị dọn khỏi bộ nhớ đệm.");
+            _notify("Tệp chưa sẵn sàng hoặc đã hết hạn trên máy nguồn & Server.");
             return;
         }
 

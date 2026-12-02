@@ -590,17 +590,25 @@ public sealed class MainShellViewModel : ObservableObject
 
             try
             {
-                var syncCheck = await ClientServiceHost.Current.FileStorage.CheckLanSyncAvailableAsync(user.UserId);
-                if (syncCheck.HasSnapshot)
+                // Tự động đồng bộ & hợp nhất (Merge) kiểu Zalo khi đăng nhập trên bất kỳ thiết bị nào
+                var (ok, addedMsgs, addedFiles) = await ClientServiceHost.Current.DemoNetwork.PullAndMergeFromLanAsync(user.UserId, forceFullPull: true);
+                if (ok)
                 {
-                    LanSyncAvailableTime = syncCheck.LastSnapshotUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "Gần đây";
-                    LanSyncAvailableSummary = syncCheck.SnapshotSummary;
-                    IsLanSyncPromptVisible = true;
+                    if (addedMsgs > 0 || addedFiles > 0)
+                    {
+                        await OnStorageDataChangedAsync();
+                        await Storage.RefreshAsync();
+                        ShowToast($"Đã tự động đồng bộ đa thiết bị qua Server LAN (+{addedMsgs} tin nhắn, +{addedFiles} tệp).");
+                    }
+                    else
+                    {
+                        _ = ClientServiceHost.Current.DemoNetwork.PushLocalStateToLanAsync(user.UserId);
+                    }
                 }
             }
             catch
             {
-                // Bỏ qua lỗi kiểm tra đồng bộ lúc đăng nhập
+                // Bỏ qua lỗi đồng bộ tự động lúc đăng nhập
             }
         }
     }
@@ -1025,8 +1033,9 @@ public sealed class MainShellViewModel : ObservableObject
 
             if (IsLabComputerMode)
             {
-                // Chế độ máy phòng Lab: dọn sạch dữ liệu cá nhân trên máy dùng chung
+                // Chế độ máy phòng Lab: dọn sạch dữ liệu cá nhân & file cache trên máy dùng chung (dữ liệu vẫn an toàn trên Server LAN)
                 ClientServiceHost.Current.DemoStore.ClearUserLocalSessionData(user.UserId);
+                ClientServiceHost.Current.DemoStore.ClearDownloadedLocalCacheFiles(user.UserId);
             }
 
             await ClientServiceHost.Current.AuthRoom.LogoutAsync(user.UserId);

@@ -110,6 +110,18 @@ internal sealed class DemoFileStorageService : IFileStorageService
         });
 
         FileReceived?.Invoke(this, manifest);
+        var demoNet = ClientServiceHost.Current.DemoNetwork;
+        demoNet.EmitUiActivity(
+            "FILE_SEND",
+            $"{manifest.FileName} ({manifest.FileSizeBytes} B, chunks={Math.Max(1L, (manifest.FileSizeBytes + 65535) / 65536)})",
+            targetId,
+            PacketType.FileTransferStart,
+            senderId);
+
+        // Hybrid 2 tầng: báo Server thiết bị này đang giữ SHA-256 (Tầng 1 Peer-Relay) + đẩy nền lên Hot-Cache (Tầng 2)
+        _ = demoNet.HybridClient.UpdateIdentityAndFilesAsync(senderId, manifest.SenderName);
+        _ = Task.Run(() => demoNet.HybridClient.UploadToHotCacheAsync(sourceFilePath, sha256, fileName, senderId));
+
         return OperationResult<FileManifestDto>.Ok(manifest, "Đã truyền tệp và xác thực SHA-256.");
     }
 
@@ -136,6 +148,86 @@ internal sealed class DemoFileStorageService : IFileStorageService
         }
     }
 
+    public async Task<OperationResult<string>> EnsureFileAvailableLocallyAsync(
+        string currentUserId,
+        string? fileId,
+        string? candidateLocalPath = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(candidateLocalPath) && File.Exists(candidateLocalPath))
+        {
+            return OperationResult<string>.Ok(candidateLocalPath, "Tệp sẵn sàng trên máy hiện tại.");
+        }
+
+        FileManifestDto? manifest = null;
+        lock (_store.SyncRoot)
+        {
+            if (!string.IsNullOrWhiteSpace(fileId))
+            {
+                manifest = _store.LocalFiles.FirstOrDefault(f => f.FileId == fileId);
+            }
+        }
+
+        if (manifest is null)
+        {
+            return OperationResult<string>.Fail("Tệp không còn trong danh mục hội thoại hoặc chưa từng được đồng bộ.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(manifest.LocalFullPath) && File.Exists(manifest.LocalFullPath))
+        {
+            return OperationResult<string>.Ok(manifest.LocalFullPath, "Tệp sẵn sàng trên máy hiện tại.");
+        }
+
+        var subFolder = string.IsNullOrWhiteSpace(manifest.RoomOrPartnerId)
+            ? "General"
+            : manifest.RoomOrPartnerId.Replace(":", "_");
+        var localDestDir = Path.Combine(AppContext.BaseDirectory, "LocalData", currentUserId, "Files", subFolder);
+        Directory.CreateDirectory(localDestDir);
+        var destPath = Path.Combine(localDestDir, manifest.FileName);
+
+        if (File.Exists(destPath))
+        {
+            UpdateManifestAndMessageLocalPath(fileId!, destPath);
+            return OperationResult<string>.Ok(destPath, "Tệp sẵn sàng trong bộ nhớ đệm cục bộ.");
+        }
+
+        var dl = await ClientServiceHost.Current.DemoNetwork.HybridClient.DownloadFileHybridAsync(
+            manifest.Sha256Checksum,
+            manifest.FileName,
+            destPath,
+            manifest.SenderId,
+            cancellationToken);
+
+        if (!dl.Success)
+        {
+            return OperationResult<string>.Fail(dl.Message);
+        }
+
+        UpdateManifestAndMessageLocalPath(manifest.FileId, destPath);
+        return OperationResult<string>.Ok(destPath, dl.Message);
+    }
+
+    private void UpdateManifestAndMessageLocalPath(string fileId, string localPath)
+    {
+        _store.MutateAndSave(() =>
+        {
+            var mf = _store.LocalFiles.FirstOrDefault(f => f.FileId == fileId);
+            if (mf is not null)
+            {
+                mf.LocalFullPath = localPath;
+                mf.LastAccessedAtUtc = DateTime.UtcNow;
+            }
+
+            foreach (var list in _store.MessagesByConversation.Values)
+            {
+                foreach (var m in list.Where(m => m.AttachmentFileId == fileId))
+                {
+                    m.LocalFilePath = localPath;
+                }
+            }
+        });
+    }
+
     public Task<OperationResult> OpenLocalFileAsync(string localFilePath, CancellationToken cancellationToken = default)
     {
         if (!string.IsNullOrWhiteSpace(localFilePath) && File.Exists(localFilePath))
@@ -144,7 +236,7 @@ internal sealed class DemoFileStorageService : IFileStorageService
             return Task.FromResult(OperationResult.Ok("Đã mở tệp bằng ứng dụng Windows mặc định."));
         }
 
-        return Task.FromResult(OperationResult.Ok("Tệp mẫu demo đã được xác thực SHA-256 trên danh mục Local."));
+        return Task.FromResult(OperationResult.Fail("Không tìm thấy tệp cục bộ và chưa tải được từ máy nguồn hoặc Server Hot-Cache."));
     }
 
     public Task<OperationResult> DeleteLocalFileAsync(
@@ -737,9 +829,24 @@ DAU Chat • Trường Đại học Kiến trúc Đà Nẵng
         return sb.ToString();
     }
 
-    public Task<SyncCheckResponseDto> CheckLanSyncAvailableAsync(string currentUserId, CancellationToken cancellationToken = default)
+    public async Task<SyncCheckResponseDto> CheckLanSyncAvailableAsync(string currentUserId, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult(_store.CheckLanVaultSnapshot(currentUserId));
+        var hubStats = await ClientServiceHost.Current.DemoNetwork.HybridClient.GetHubStatsAsync();
+        if (hubStats is not null)
+        {
+            var summary = $"{hubStats.SyncMessagesCount} tin nhắn • {hubStats.SyncFilesCount} tệp danh mục • Hot-Cache {hubStats.HotCacheFilesCount} tệp ({FormatBytes(hubStats.HotCacheUsedBytes)}, TTL {(int)hubStats.HotCacheTtlHours}h) • {hubStats.ConnectedPeersCount} thiết bị";
+            return new SyncCheckResponseDto
+            {
+                HasSnapshot = hubStats.SyncMessagesCount > 0 || hubStats.SyncFilesCount > 0 || hubStats.HotCacheFilesCount > 0,
+                LastSnapshotUtc = DateTime.UtcNow,
+                SnapshotSizeBytes = hubStats.HotCacheUsedBytes,
+                SnapshotSummary = summary,
+                TotalMessagesCount = hubStats.SyncMessagesCount,
+                TotalFilesCount = hubStats.SyncFilesCount
+            };
+        }
+
+        return _store.CheckLanVaultSnapshot(currentUserId);
     }
 
     public async Task<OperationResult<SyncPushResponseDto>> PushSnapshotToLanServerAsync(
@@ -747,118 +854,62 @@ DAU Chat • Trường Đại học Kiến trúc Đà Nẵng
         bool includeFiles = false,
         CancellationToken cancellationToken = default)
     {
-        var tempZip = Path.Combine(Path.GetTempPath(), $"dauchat_lansync_push_{Guid.NewGuid():N}.zip");
-        try
+        var demoNet = ClientServiceHost.Current.DemoNetwork;
+        var pushOk = await demoNet.PushLocalStateToLanAsync(currentUserId);
+        if (!pushOk)
         {
-            var exportRes = await ExportBackupZipAsync(currentUserId, tempZip, includeFiles, cancellationToken);
-            if (!exportRes.Success || !File.Exists(tempZip))
-            {
-                return OperationResult<SyncPushResponseDto>.Fail("Không thể tạo bản đóng gói snapshot.");
-            }
-
-            var bytes = await File.ReadAllBytesAsync(tempZip, cancellationToken);
-            var base64 = Convert.ToBase64String(bytes);
-
-            int msgCount = 0;
-            int fileCount = 0;
-            lock (_store.SyncRoot)
-            {
-                msgCount = _store.MessagesByConversation.Values.Sum(l => l.Count);
-                fileCount = _store.LocalFiles.Count(f => !_store.IsFileHiddenForUser(currentUserId, f.FileId));
-            }
-
-            var snap = new SyncPushRequestDto
-            {
-                UserId = currentUserId,
-                SnapshotZipBase64 = base64,
-                SnapshotSizeBytes = bytes.Length,
-                TimestampUtc = DateTime.UtcNow,
-                MessagesCount = msgCount,
-                FilesCount = fileCount,
-                Summary = $"{msgCount} tin nhắn • {fileCount} tệp • {FormatBytes(bytes.Length)}"
-            };
-
-            _store.SaveLanVaultSnapshot(snap);
-
-            // Lưu kèm vào ServerData/Vaults nếu có
-            try
-            {
-                var serverVault = Path.Combine(AppContext.BaseDirectory, "ServerData", "Vaults", currentUserId);
-                Directory.CreateDirectory(serverVault);
-                await File.WriteAllBytesAsync(Path.Combine(serverVault, "latest_snapshot.bin"), bytes, cancellationToken);
-                await File.WriteAllTextAsync(Path.Combine(serverVault, "metadata.json"), JsonSerializer.Serialize(new SyncCheckResponseDto
-                {
-                    HasSnapshot = true,
-                    LastSnapshotUtc = snap.TimestampUtc,
-                    SnapshotSizeBytes = bytes.Length,
-                    SnapshotSummary = snap.Summary,
-                    TotalMessagesCount = msgCount,
-                    TotalFilesCount = fileCount
-                }), cancellationToken);
-            }
-            catch
-            {
-                // Bỏ qua lỗi IO phụ
-            }
-
-            return OperationResult<SyncPushResponseDto>.Ok(new SyncPushResponseDto
-            {
-                Success = true,
-                Message = $"Đã đẩy bản sao lưu lên Server LAN ({FormatBytes(bytes.Length)}).",
-                StoredBytes = bytes.Length,
-                TimestampUtc = snap.TimestampUtc
-            });
+            return OperationResult<SyncPushResponseDto>.Fail("Không kết nối được tới Hybrid Sync Hub trên Server LAN.");
         }
-        finally
+
+        long hotCachedBytes = 0;
+        int cachedFiles = 0;
+        List<FileManifestDto> filesToCache;
+        lock (_store.SyncRoot)
         {
-            if (File.Exists(tempZip))
+            filesToCache = _store.LocalFiles
+                .Where(f => !string.IsNullOrWhiteSpace(f.Sha256Checksum)
+                         && !string.IsNullOrWhiteSpace(f.LocalFullPath)
+                         && File.Exists(f.LocalFullPath))
+                .ToList();
+        }
+
+        foreach (var f in filesToCache)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await demoNet.HybridClient.UploadToHotCacheAsync(f.LocalFullPath!, f.Sha256Checksum, f.FileName, currentUserId, cancellationToken))
             {
-                try { File.Delete(tempZip); } catch { }
+                cachedFiles++;
+                hotCachedBytes += f.FileSizeBytes;
             }
         }
+
+        var msg = cachedFiles > 0
+            ? $"Đã đồng bộ & đệm tạm {cachedFiles} tệp theo SHA-256 lên Hybrid Hub Server LAN (TTL 24h)."
+            : "Đã đồng bộ lịch sử trò chuyện & danh mục tệp lên Hybrid Hub Server LAN.";
+
+        return OperationResult<SyncPushResponseDto>.Ok(new SyncPushResponseDto
+        {
+            Success = true,
+            Message = msg,
+            StoredBytes = hotCachedBytes,
+            TimestampUtc = DateTime.UtcNow
+        });
     }
 
     public async Task<OperationResult> PullSnapshotFromLanServerAsync(string currentUserId, CancellationToken cancellationToken = default)
     {
-        var snap = _store.GetLanVaultSnapshot(currentUserId);
-        byte[]? bytes = null;
-
-        if (snap is not null && !string.IsNullOrWhiteSpace(snap.SnapshotZipBase64))
+        var (ok, addedMsgs, addedFiles) = await ClientServiceHost.Current.DemoNetwork.PullAndMergeFromLanAsync(currentUserId, forceFullPull: true);
+        if (!ok)
         {
-            bytes = Convert.FromBase64String(snap.SnapshotZipBase64);
-        }
-        else
-        {
-            var serverVault = Path.Combine(AppContext.BaseDirectory, "ServerData", "Vaults", currentUserId, "latest_snapshot.bin");
-            if (File.Exists(serverVault))
-            {
-                bytes = await File.ReadAllBytesAsync(serverVault, cancellationToken);
-            }
+            return OperationResult.Fail("Không kết nối được tới Hybrid Sync Hub trên Server LAN.");
         }
 
-        if (bytes is null || bytes.Length == 0)
+        if (addedMsgs == 0 && addedFiles == 0)
         {
-            return OperationResult.Fail("Không tìm thấy bản sao lưu nào của bạn trên Server LAN.");
+            return OperationResult.Ok("Dữ liệu trên thiết bị này đã đồng nhất hoàn toàn với Server LAN.");
         }
 
-        var tempZip = Path.Combine(Path.GetTempPath(), $"dauchat_lansync_pull_{Guid.NewGuid():N}.zip");
-        try
-        {
-            await File.WriteAllBytesAsync(tempZip, bytes, cancellationToken);
-            var restoreRes = await RestoreBackupZipAsync(currentUserId, tempZip, overwriteExisting: true, cancellationToken);
-            if (restoreRes.Success)
-            {
-                return OperationResult.Ok($"Đồng bộ thành công từ Server LAN ({FormatBytes(bytes.Length)})!");
-            }
-            return restoreRes;
-        }
-        finally
-        {
-            if (File.Exists(tempZip))
-            {
-                try { File.Delete(tempZip); } catch { }
-            }
-        }
+        return OperationResult.Ok($"Đã đồng bộ & hợp nhất từ Server LAN (+{addedMsgs} tin nhắn, +{addedFiles} tệp; các tệp sẵn sàng tải theo yêu cầu).");
     }
 
     public static FileCategory ResolveCategory(string extension) => extension.ToLowerInvariant() switch

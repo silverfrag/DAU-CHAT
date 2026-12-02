@@ -205,6 +205,7 @@ internal sealed class DemoMessagingService : IMessagingService
         });
 
         DirectMessageReceived?.Invoke(this, msg);
+        ClientServiceHost.Current.DemoNetwork.EmitUiActivity("DIRECT_MSG", $"Nhắn 1-1 tới {receiverId}: \"{Truncate(content)}\"", targetId: receiverId, type: PacketType.DirectMessage);
         return Task.FromResult(OperationResult<MessageDto>.Ok(msg));
     }
 
@@ -377,8 +378,11 @@ internal sealed class DemoMessagingService : IMessagingService
         });
 
         RoomMessageReceived?.Invoke(this, msg);
+        ClientServiceHost.Current.DemoNetwork.EmitUiActivity("GROUP_MSG", $"Nhắn phòng {roomId}: \"{Truncate(content)}\"", targetId: roomId, type: PacketType.GroupMessage);
         return Task.FromResult(OperationResult<MessageDto>.Ok(msg));
     }
+
+    private static string Truncate(string s) => s.Length <= 45 ? s : s[..45] + "...";
 
     public Task<IReadOnlyList<MessageDto>> GetRoomHistoryAsync(
         string currentUserId,

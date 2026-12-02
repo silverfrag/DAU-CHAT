@@ -109,8 +109,11 @@ public sealed class ConversationItemModel : ObservableObject
     }
 }
 
-public sealed class MessageItemModel
+public sealed class MessageItemModel : ObservableObject
 {
+    private string? _localFilePath;
+    private bool _hasImagePreview;
+
     public string MessageId { get; init; } = string.Empty;
     public string SenderId { get; init; } = string.Empty;
     public string SenderName { get; init; } = string.Empty;
@@ -157,8 +160,24 @@ public sealed class MessageItemModel
     public string AttachmentBadgeText { get; init; } = "FILE";
     public string AttachmentBadgeBgHex { get; init; } = "#EFF6FF";
     public string AttachmentBadgeFgHex { get; init; } = "#2563EB";
-    public string? LocalFilePath { get; init; }
-    public bool HasImagePreview { get; init; }
+    public string? LocalFilePath
+    {
+        get => _localFilePath;
+        set => SetProperty(ref _localFilePath, value);
+    }
+
+    public bool HasImagePreview
+    {
+        get => _hasImagePreview;
+        set
+        {
+            if (SetProperty(ref _hasImagePreview, value))
+            {
+                OnPropertyChanged(nameof(IsFileCardWithoutPreview));
+            }
+        }
+    }
+
     public bool IsFileCardWithoutPreview => IsAttachment && !HasImagePreview;
     public bool IsPinned { get; init; }
 }
@@ -235,7 +254,7 @@ public sealed class FileItemModel
     public string ConversationName { get; init; } = string.Empty;
     public string SenderName { get; init; } = string.Empty;
     public string Sha256Short { get; init; } = string.Empty;
-    public string LocalFullPath { get; init; } = string.Empty;
+    public string LocalFullPath { get; set; } = string.Empty;
     public string IconBgHex { get; init; } = "#FEF2F2";
     public string IconFgHex { get; init; } = "#DC2626";
 }

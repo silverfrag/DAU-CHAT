@@ -32,8 +32,30 @@ public sealed class FilesLibraryViewModel : ObservableObject
         {
             if (param is FileItemModel item)
             {
-                var res = await ClientServiceHost.Current.FileStorage.OpenLocalFileAsync(item.LocalFullPath);
-                _notify(res.Message);
+                var path = item.LocalFullPath;
+                if ((string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path)) &&
+                    ClientServiceHost.Current.AuthRoom.CurrentUser is { } currentUser)
+                {
+                    _notify("Đang tải tệp qua mạng LAN (Hybrid Peer-Relay / Hot-Cache)...");
+                    var fetchRes = await ClientServiceHost.Current.DemoFileStorage.EnsureFileAvailableLocallyAsync(
+                        currentUser.UserId,
+                        item.FileId,
+                        path);
+                    if (!fetchRes.Success || string.IsNullOrWhiteSpace(fetchRes.Data))
+                    {
+                        _notify(fetchRes.Message);
+                        return;
+                    }
+                    path = fetchRes.Data;
+                    item.LocalFullPath = path;
+                    _notify(fetchRes.Message);
+                }
+
+                var res = await ClientServiceHost.Current.FileStorage.OpenLocalFileAsync(path);
+                if (!res.Success)
+                {
+                    _notify(res.Message);
+                }
             }
         });
         DeleteFileCommand = new AsyncRelayCommand(async param =>

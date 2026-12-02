@@ -1,3 +1,8 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
 using DauChat.Shared.Enums;
 using DauChat.Shared.Interfaces;
 using DauChat.Shared.Models;
@@ -8,10 +13,37 @@ namespace DauChat.Client.UI.Services;
 internal sealed class DemoNetworkService : INetworkService
 {
     private readonly DemoDataStore _store;
+    private readonly SemaphoreSlim _liveLock = new(1, 1);
+    private readonly SemaphoreSlim _syncPushLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<NetworkPacket>> _pendingLiveResponses = new();
+    private TcpClient? _liveTcpClient;
+    private NetworkStream? _liveStream;
+    private CancellationTokenSource? _liveHeartbeatCts;
+    private string _liveSessionKey = $"UI_{Environment.ProcessId}";
+    private int _pushQueued;
+
+    public LanHybridClient HybridClient { get; }
 
     public DemoNetworkService(DemoDataStore store)
     {
         _store = store;
+        HybridClient = new LanHybridClient(
+            _store.ResolveLocalPathBySha256,
+            _store.GetAvailableLocalSha256s);
+
+        HybridClient.SyncStateNotifyReceived += (rev, doc) =>
+        {
+            _store.MergeFromRemoteLanState(rev, doc, CurrentUserId);
+        };
+
+        _store.LocalMutated += () =>
+        {
+            if (IsConnected && HybridClient.IsConnected)
+            {
+                _ = QueueAutoPushAsync();
+            }
+        };
+
         _store.ExternalSyncApplied += diff =>
         {
             foreach (var log in diff.NewLogs)
@@ -31,46 +63,164 @@ internal sealed class DemoNetworkService : INetworkService
     public event EventHandler<ConnectionLogDto>? ConnectionLogAdded;
     public event EventHandler<ServerStatsDto>? ServerStatsUpdated;
 
-    public void SetCurrentUser(string? userId) => CurrentUserId = userId;
+    public void SetCurrentUser(string? userId)
+    {
+        CurrentUserId = userId;
+        var username = !string.IsNullOrWhiteSpace(userId)
+            ? _store.FindAccountById(userId)?.User.Username
+            : null;
+        _ = HybridClient.UpdateIdentityAndFilesAsync(userId, username);
+    }
 
     public async Task<OperationResult> ConnectAsync(string host, int port, CancellationToken cancellationToken = default)
     {
-        await Task.Delay(160, cancellationToken);
-
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
         {
             return OperationResult.Fail("Địa chỉ IP hoặc cổng TCP Server không hợp lệ.", "INVALID_ENDPOINT");
         }
 
+        var trimmedHost = host.Trim();
         _store.CheckDiskUpdates();
-        if (!_store.IsServerRunning)
+        if (!_store.IsServerRunning && (trimmedHost == "127.0.0.1" || trimmedHost.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
         {
             return OperationResult.Fail(
-                $"Không thể kết nối tới TCP Server tại {host}:{port}. Dịch vụ máy chủ hiện đang tắt.",
+                $"Không thể kết nối tới TCP Server tại {trimmedHost}:{port}. Dịch vụ máy chủ hiện đang tắt.",
+                "SERVER_UNREACHABLE");
+        }
+
+        var hubConnected = await HybridClient.ConnectAsync(trimmedHost, port + 1, CurrentUserId, null);
+        if (!hubConnected && trimmedHost != "127.0.0.1" && !trimmedHost.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return OperationResult.Fail(
+                $"Không kết nối được tới máy chủ DAU Chat tại {trimmedHost}:{port}. Kiểm tra lại địa chỉ IPv4 và mở Firewall cổng {port}/{port + 1}.",
                 "SERVER_UNREACHABLE");
         }
 
         lock (_store.SyncRoot)
         {
-            _store.ConnectedHost = host.Trim();
+            _store.ConnectedHost = trimmedHost;
             _store.ConnectedPort = port;
             _store.IsConnected = true;
         }
 
         ConnectionStateChanged?.Invoke(this, true);
-        return OperationResult.Ok($"Đã nối kênh TCP {host}:{port}");
+        _ = EnsureLiveTcpConnectedAsync(trimmedHost, port);
+
+        if (hubConnected)
+        {
+            // Kéo & Merge danh sách tài khoản, phòng, lớp và lịch sử trước khi đăng nhập kiểm tra mật khẩu
+            await PullAndMergeFromLanAsync(CurrentUserId, forceFullPull: true);
+        }
+
+        return OperationResult.Ok($"Đã nối kênh TCP {trimmedHost}:{port}");
     }
 
     public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
+        var userId = CurrentUserId;
         lock (_store.SyncRoot)
         {
             _store.IsConnected = false;
             CurrentUserId = null;
         }
 
+        _ = CloseLiveTcpAsync(userId);
+        _ = HybridClient.DisconnectAsync();
         ConnectionStateChanged?.Invoke(this, false);
         return Task.CompletedTask;
+    }
+
+    public async Task<(bool Ok, int AddedMessages, int AddedFiles)> PullAndMergeFromLanAsync(string? userId = null, bool forceFullPull = false)
+    {
+        if (!HybridClient.IsConnected)
+        {
+            string host;
+            int port;
+            lock (_store.SyncRoot)
+            {
+                host = _store.ConnectedHost;
+                port = _store.ConnectedPort;
+            }
+            var username = !string.IsNullOrWhiteSpace(userId) ? _store.FindAccountById(userId)?.User.Username : null;
+            if (!await HybridClient.ConnectAsync(host, port + 1, userId, username))
+            {
+                return (false, 0, 0);
+            }
+        }
+
+        var sinceRev = forceFullPull ? 0 : _store.RemoteSyncRevision;
+        var (ok, changed, rev, doc) = await HybridClient.PullStateAsync(userId ?? CurrentUserId ?? "anonymous", sinceRev);
+        if (!ok) return (false, 0, 0);
+
+        if (changed && doc is not null)
+        {
+            var (addedMsgs, addedFiles) = _store.MergeFromRemoteLanState(rev, doc, userId ?? CurrentUserId);
+            return (true, addedMsgs, addedFiles);
+        }
+
+        lock (_store.SyncRoot)
+        {
+            if (rev > _store.RemoteSyncRevision) _store.RemoteSyncRevision = rev;
+        }
+        return (true, 0, 0);
+    }
+
+    public async Task<bool> PushLocalStateToLanAsync(string? userId = null)
+    {
+        if (!HybridClient.IsConnected)
+        {
+            string host;
+            int port;
+            lock (_store.SyncRoot)
+            {
+                host = _store.ConnectedHost;
+                port = _store.ConnectedPort;
+            }
+            var username = !string.IsNullOrWhiteSpace(userId) ? _store.FindAccountById(userId)?.User.Username : null;
+            if (!await HybridClient.ConnectAsync(host, port + 1, userId, username))
+            {
+                return false;
+            }
+        }
+
+        await _syncPushLock.WaitAsync();
+        try
+        {
+            var uid = userId ?? CurrentUserId ?? "anonymous";
+            var doc = _store.BuildLanSyncDocument();
+            var (ok, newRev) = await HybridClient.PushStateAsync(uid, doc);
+            if (ok && newRev > 0)
+            {
+                lock (_store.SyncRoot)
+                {
+                    _store.RemoteSyncRevision = Math.Max(_store.RemoteSyncRevision, newRev);
+                }
+            }
+            return ok;
+        }
+        finally
+        {
+            _syncPushLock.Release();
+        }
+    }
+
+    private async Task QueueAutoPushAsync()
+    {
+        if (Interlocked.Exchange(ref _pushQueued, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(80);
+            Interlocked.Exchange(ref _pushQueued, 0);
+            await PushLocalStateToLanAsync(CurrentUserId);
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _pushQueued, 0);
+        }
     }
 
     public Task<OperationResult> SendPacketAsync(NetworkPacket packet, CancellationToken cancellationToken = default)
@@ -242,10 +392,323 @@ internal sealed class DemoNetworkService : INetworkService
     }
 
     public void EmitPresence(string userId, PresenceStatus status)
-        => UserPresenceChanged?.Invoke(this, (userId, status));
+    {
+        UserPresenceChanged?.Invoke(this, (userId, status));
+        EmitUiActivity("PRESENCE", $"Trạng thái -> {status}", targetId: userId, senderOverride: userId);
+    }
 
     public void EmitConnectionLog(ConnectionLogDto log)
-        => ConnectionLogAdded?.Invoke(this, log);
+    {
+        ConnectionLogAdded?.Invoke(this, log);
+        EmitUiActivity(log.EventType, log.Description, senderOverride: log.UserId);
+    }
+
+    public void EmitUiActivity(string action, string detail, string? targetId = null, PacketType type = PacketType.PresenceBroadcast, string? senderOverride = null)
+    {
+        var sender = !string.IsNullOrWhiteSpace(senderOverride)
+            ? senderOverride
+            : (!string.IsNullOrWhiteSpace(CurrentUserId) ? CurrentUserId : $"UI_{Environment.ProcessId}");
+        var payloadJson = JsonSerializer.Serialize(new { action, detail });
+        var packet = new NetworkPacket
+        {
+            Type = type,
+            SenderId = sender,
+            TargetId = targetId,
+            PayloadJson = payloadJson,
+            RequiresAck = false
+        };
+        _ = SendLivePacketAsync(packet);
+    }
+
+    private async Task EnsureLiveTcpConnectedAsync(string host, int port)
+    {
+        await _liveLock.WaitAsync();
+        try
+        {
+            if (_liveTcpClient is { Connected: true } && _liveStream is not null)
+            {
+                return;
+            }
+
+            CleanupLiveSocketLocked();
+
+            var client = new TcpClient();
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(450));
+            await client.ConnectAsync(host, port, cts.Token);
+            var stream = client.GetStream();
+
+            _liveTcpClient = client;
+            _liveStream = stream;
+            _liveSessionKey = CurrentUserId ?? $"UI_{Environment.ProcessId}";
+
+            var connectPacket = NetworkPacket.Create(
+                PacketType.Connect,
+                _liveSessionKey,
+                new { action = "CONNECT", detail = $"Client UI ({Environment.ProcessId}) kết nối tới {host}:{port}" });
+            await connectPacket.WriteFramedAsync(stream);
+
+            _liveHeartbeatCts = new CancellationTokenSource();
+            var hbToken = _liveHeartbeatCts.Token;
+            _ = Task.Run(() => LiveReceiveLoopAsync(stream, hbToken), hbToken);
+            _ = Task.Run(() => LiveHeartbeatLoopAsync(hbToken), hbToken);
+        }
+        catch
+        {
+            // Bỏ qua nếu Server TCP không chạy ở chế độ UI độc lập
+            CleanupLiveSocketLocked();
+        }
+        finally
+        {
+            _liveLock.Release();
+        }
+    }
+
+    public async Task<(bool IsLiveTcp, string SourceLabel, IReadOnlyList<string> Lines)> GetServerConsoleLogsAsync(int maxLines = 250)
+    {
+        string host;
+        int port;
+        lock (_store.SyncRoot)
+        {
+            host = _store.ConnectedHost;
+            port = _store.ConnectedPort;
+        }
+
+        var adminLogPort = port + 1;
+        var (ok, lines, stats) = await HybridClient.GetConsoleLogsAsync(host, adminLogPort, maxLines);
+        if (ok)
+        {
+            var peerNote = stats is not null ? $" • {stats.ConnectedPeersCount} thiết bị • Hot-Cache {stats.HotCacheFilesCount} tệp" : string.Empty;
+            return (true, $"LIVE CMD • {host}:{adminLogPort}{peerNote}", lines);
+        }
+
+        var localLogPath = FindLocalServerLogFile();
+        if (localLogPath is not null)
+        {
+            try
+            {
+                using var fs = new FileStream(localLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                var all = new List<string>();
+                while (await sr.ReadLineAsync() is { } line)
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        all.Add(line);
+                    }
+                }
+                var tail = all.Count <= maxLines ? all : all.Skip(all.Count - maxLines).ToList();
+                return (false, $"LOCAL FILE • {Path.GetFileName(localLogPath)}", tail);
+            }
+            catch
+            {
+                // Bỏ qua lỗi đọc tệp
+            }
+        }
+
+        return (false, $"OFFLINE • {host}:{port}", new[]
+        {
+            $"[{DateTime.Now:HH:mm:ss.fff}] [OFFLINE       ] Chưa kết nối được tới DauChat.Server tại {host}:{port}.",
+            $"[{DateTime.Now:HH:mm:ss.fff}] [HINT          ] Hãy chạy DauChat.Server.exe để xem log CMD trực tiếp tại đây."
+        });
+    }
+
+    private static string? FindLocalServerLogFile()
+    {
+        var todayName = $"server-{DateTime.Now:yyyy-MM-dd}.log";
+        var dir = AppContext.BaseDirectory;
+        for (int i = 0; i < 6 && !string.IsNullOrEmpty(dir); i++)
+        {
+            var direct = Path.Combine(dir, "Data", "Logs", todayName);
+            if (File.Exists(direct))
+            {
+                return direct;
+            }
+
+            var sibling = Path.Combine(dir, "DauChat.Server", "bin", "Debug", "net10.0", "Data", "Logs", todayName);
+            if (File.Exists(sibling))
+            {
+                return sibling;
+            }
+
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        return null;
+    }
+
+    private async Task<NetworkPacket?> SendLiveRequestAsync(PacketType type, object? payload = null, int timeoutMs = 1500)
+    {
+        string host;
+        int port;
+        lock (_store.SyncRoot)
+        {
+            host = _store.ConnectedHost;
+            port = _store.ConnectedPort;
+        }
+
+        if (_liveTcpClient is not { Connected: true } || _liveStream is null)
+        {
+            await EnsureLiveTcpConnectedAsync(host, port);
+        }
+
+        var req = NetworkPacket.Create(type, _liveSessionKey, payload, targetId: "SERVER");
+        var tcs = new TaskCompletionSource<NetworkPacket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingLiveResponses[req.PacketId] = tcs;
+
+        try
+        {
+            await _liveLock.WaitAsync();
+            try
+            {
+                if (_liveTcpClient is not { Connected: true } || _liveStream is null)
+                {
+                    return null;
+                }
+                await req.WriteFramedAsync(_liveStream);
+            }
+            finally
+            {
+                _liveLock.Release();
+            }
+
+            using var cts = new CancellationTokenSource(timeoutMs);
+            await using var reg = cts.Token.Register(() => tcs.TrySetCanceled(cts.Token));
+            return await tcs.Task;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            _pendingLiveResponses.TryRemove(req.PacketId, out _);
+        }
+    }
+
+    private async Task LiveReceiveLoopAsync(NetworkStream stream, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var pkt = await NetworkPacket.ReadFramedAsync(stream, ct);
+                if (pkt is null)
+                {
+                    break;
+                }
+
+                if (!string.IsNullOrEmpty(pkt.CorrelationId) &&
+                    _pendingLiveResponses.TryRemove(pkt.CorrelationId, out var tcs))
+                {
+                    tcs.TrySetResult(pkt);
+                }
+            }
+        }
+        catch
+        {
+            // Socket đóng hoặc hủy token
+        }
+        finally
+        {
+            foreach (var key in _pendingLiveResponses.Keys)
+            {
+                if (_pendingLiveResponses.TryRemove(key, out var pending))
+                {
+                    pending.TrySetCanceled();
+                }
+            }
+        }
+    }
+
+    private async Task LiveHeartbeatLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(15), ct);
+                var sender = CurrentUserId ?? $"UI_{Environment.ProcessId}";
+                var hb = NetworkPacket.Create(PacketType.Heartbeat, sender, "PING");
+                await SendLivePacketAsync(hb);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task SendLivePacketAsync(NetworkPacket packet)
+    {
+        string host;
+        int port;
+        lock (_store.SyncRoot)
+        {
+            host = _store.ConnectedHost;
+            port = _store.ConnectedPort;
+        }
+
+        if (_liveTcpClient is not { Connected: true } || _liveStream is null)
+        {
+            await EnsureLiveTcpConnectedAsync(host, port);
+        }
+
+        await _liveLock.WaitAsync();
+        try
+        {
+            if (_liveTcpClient is { Connected: true } && _liveStream is not null)
+            {
+                await packet.WriteFramedAsync(_liveStream);
+            }
+        }
+        catch
+        {
+            CleanupLiveSocketLocked();
+        }
+        finally
+        {
+            _liveLock.Release();
+        }
+    }
+
+    private async Task CloseLiveTcpAsync(string? userId)
+    {
+        await _liveLock.WaitAsync();
+        try
+        {
+            if (_liveTcpClient is { Connected: true } && _liveStream is not null)
+            {
+                try
+                {
+                    var disc = NetworkPacket.Create(
+                        PacketType.Disconnect,
+                        userId ?? $"UI_{Environment.ProcessId}",
+                        new { action = "DISCONNECT", detail = "Client UI ngắt kết nối." });
+                    await disc.WriteFramedAsync(_liveStream);
+                }
+                catch { }
+            }
+            CleanupLiveSocketLocked();
+        }
+        finally
+        {
+            _liveLock.Release();
+        }
+    }
+
+    private void CleanupLiveSocketLocked()
+    {
+        try { _liveHeartbeatCts?.Cancel(); } catch { }
+        try { _liveHeartbeatCts?.Dispose(); } catch { }
+        _liveHeartbeatCts = null;
+        try { _liveStream?.Dispose(); } catch { }
+        _liveStream = null;
+        try { _liveTcpClient?.Dispose(); } catch { }
+        _liveTcpClient = null;
+    }
 
     private ServerStatsDto BuildStatsSnapshot() => new()
     {

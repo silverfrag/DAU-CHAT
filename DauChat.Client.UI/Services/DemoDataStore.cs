@@ -54,6 +54,11 @@ internal sealed class DemoDataStore
         public List<ConnectionLogDto> ConnectionLogs { get; set; } = new();
         public Dictionary<string, string> KickReasonsByUserId { get; set; } = new();
         public Dictionary<string, SyncPushRequestDto> LanServerVault { get; set; } = new();
+        public long RemoteSyncRevision { get; set; }
+        public DateTime MetadataUpdatedUtc { get; set; } = DateTime.MinValue;
+        public List<string> DeletedRoomIds { get; set; } = new();
+        public List<string> DeletedClassIds { get; set; } = new();
+        public Dictionary<string, DateTime> PrefsUpdatedByUser { get; set; } = new();
     }
 
     public sealed class ExternalSyncDiff
@@ -67,7 +72,7 @@ internal sealed class DemoDataStore
         public bool HasChanges { get; init; }
     }
 
-    private const int CurrentSchemaVersion = 3;
+    private const int CurrentSchemaVersion = 4;
     private const string JoinCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -127,8 +132,14 @@ internal sealed class DemoDataStore
     public List<ConnectionLogDto> ConnectionLogs { get; } = new();
     public Dictionary<string, string> KickReasonsByUserId { get; } = new();
     public Dictionary<string, SyncPushRequestDto> LanServerVault { get; } = new();
+    public long RemoteSyncRevision { get; set; }
+    public DateTime MetadataUpdatedUtc { get; set; } = DateTime.MinValue;
+    public List<string> DeletedRoomIds { get; } = new();
+    public List<string> DeletedClassIds { get; } = new();
+    public Dictionary<string, DateTime> PrefsUpdatedByUser { get; } = new();
 
     public event Action<ExternalSyncDiff>? ExternalSyncApplied;
+    public event Action? LocalMutated;
 
     public DemoDataStore()
     {
@@ -241,6 +252,7 @@ internal sealed class DemoDataStore
     {
         ExternalSyncDiff? externalDiff = null;
         T result = default!;
+        bool shouldNotifyRemote = false;
 
         WithCrossProcessMutex(() =>
         {
@@ -252,7 +264,61 @@ internal sealed class DemoDataStore
                     externalDiff = ApplySnapshotAndComputeDiffLocked(snap);
                 }
 
+                var preRoomIds = Rooms.Select(r => r.RoomId).ToHashSet();
+                var preClassIds = Classes.Select(c => c.ClassId).ToHashSet();
+                var preMetaHash = ComputeMetadataHashLocked();
+                var preMsgCount = MessagesByConversation.Values.Sum(v => v.Count);
+                var preRecalledCount = RecalledMessageIds.Count;
+                var preFileSig = LocalFiles.Count + ":" + string.Join("|", LocalFiles.Take(5).Select(f => f.FileId + f.LocalFullPath));
+                var preUserPrefHashes = CaptureAllUserPrefHashesLocked();
+
                 result = mutation();
+
+                var postRoomIds = Rooms.Select(r => r.RoomId).ToHashSet();
+                var postClassIds = Classes.Select(c => c.ClassId).ToHashSet();
+
+                foreach (var removedRoom in preRoomIds.Where(id => !postRoomIds.Contains(id)))
+                {
+                    if (!DeletedRoomIds.Contains(removedRoom)) DeletedRoomIds.Add(removedRoom);
+                }
+                foreach (var restoredRoom in postRoomIds)
+                {
+                    DeletedRoomIds.Remove(restoredRoom);
+                }
+
+                foreach (var removedClass in preClassIds.Where(id => !postClassIds.Contains(id)))
+                {
+                    if (!DeletedClassIds.Contains(removedClass)) DeletedClassIds.Add(removedClass);
+                }
+                foreach (var restoredClass in postClassIds)
+                {
+                    DeletedClassIds.Remove(restoredClass);
+                }
+
+                var postMetaHash = ComputeMetadataHashLocked();
+                if (postMetaHash != preMetaHash)
+                {
+                    MetadataUpdatedUtc = DateTime.UtcNow;
+                    shouldNotifyRemote = true;
+                }
+
+                var postUserPrefHashes = CaptureAllUserPrefHashesLocked();
+                foreach (var kvp in postUserPrefHashes)
+                {
+                    if (!preUserPrefHashes.TryGetValue(kvp.Key, out var oldH) || oldH != kvp.Value)
+                    {
+                        PrefsUpdatedByUser[kvp.Key] = DateTime.UtcNow;
+                        shouldNotifyRemote = true;
+                    }
+                }
+
+                var postMsgCount = MessagesByConversation.Values.Sum(v => v.Count);
+                var postRecalledCount = RecalledMessageIds.Count;
+                var postFileSig = LocalFiles.Count + ":" + string.Join("|", LocalFiles.Take(5).Select(f => f.FileId + f.LocalFullPath));
+                if (postMsgCount != preMsgCount || postRecalledCount != preRecalledCount || postFileSig != preFileSig)
+                {
+                    shouldNotifyRemote = true;
+                }
 
                 var nextSnap = BuildSnapshotLocked(_appliedRevision + 1);
                 WriteSnapshotAtomicLocked(nextSnap);
@@ -264,6 +330,11 @@ internal sealed class DemoDataStore
         if (externalDiff is { HasChanges: true })
         {
             ExternalSyncApplied?.Invoke(externalDiff);
+        }
+
+        if (shouldNotifyRemote)
+        {
+            LocalMutated?.Invoke();
         }
 
         return result;
@@ -604,7 +675,12 @@ internal sealed class DemoDataStore
         ConnectedClients = ConnectedClients,
         ConnectionLogs = ConnectionLogs,
         KickReasonsByUserId = KickReasonsByUserId,
-        LanServerVault = LanServerVault
+        LanServerVault = LanServerVault,
+        RemoteSyncRevision = RemoteSyncRevision,
+        MetadataUpdatedUtc = MetadataUpdatedUtc,
+        DeletedRoomIds = DeletedRoomIds.ToList(),
+        DeletedClassIds = DeletedClassIds.ToList(),
+        PrefsUpdatedByUser = PrefsUpdatedByUser.ToDictionary(k => k.Key, v => v.Value)
     };
 
     private ExternalSyncDiff ApplySnapshotAndComputeDiffLocked(DemoSyncSnapshot snap)
@@ -757,6 +833,527 @@ internal sealed class DemoDataStore
         {
             LanServerVault[kvp.Key] = kvp.Value;
         }
+
+        RemoteSyncRevision = snap.RemoteSyncRevision;
+        MetadataUpdatedUtc = snap.MetadataUpdatedUtc;
+
+        DeletedRoomIds.Clear();
+        DeletedRoomIds.AddRange(snap.DeletedRoomIds ?? new List<string>());
+
+        DeletedClassIds.Clear();
+        DeletedClassIds.AddRange(snap.DeletedClassIds ?? new List<string>());
+
+        PrefsUpdatedByUser.Clear();
+        foreach (var kvp in snap.PrefsUpdatedByUser ?? new Dictionary<string, DateTime>())
+        {
+            PrefsUpdatedByUser[kvp.Key] = kvp.Value;
+        }
+    }
+
+    private int ComputeMetadataHashLocked()
+    {
+        var hc = new HashCode();
+        hc.Add(Accounts.Count);
+        foreach (var a in Accounts)
+        {
+            hc.Add(a.User.UserId);
+            hc.Add(a.User.FullName);
+            hc.Add(a.User.Email);
+            hc.Add(a.User.Role);
+            hc.Add(a.User.Status);
+            hc.Add(a.User.ClassId);
+            hc.Add(a.Password);
+            hc.Add(a.MustChangePassword);
+        }
+
+        hc.Add(Classes.Count);
+        foreach (var c in Classes)
+        {
+            hc.Add(c.ClassId);
+            hc.Add(c.ClassCode);
+            hc.Add(c.ClassName);
+            hc.Add(c.JoinCode);
+            hc.Add(c.AllowStudentJoinByCode);
+            hc.Add(c.LinkedRoomId);
+            hc.Add(c.MemberIds.Count);
+            foreach (var mid in c.MemberIds) hc.Add(mid);
+        }
+
+        hc.Add(Rooms.Count);
+        foreach (var r in Rooms)
+        {
+            hc.Add(r.RoomId);
+            hc.Add(r.RoomName);
+            hc.Add(r.Description);
+            hc.Add(r.JoinCode);
+            hc.Add(r.PinnedNotice?.MessageId);
+            hc.Add(r.PinnedNotice?.Content);
+            hc.Add(r.PinnedNotice?.PinnedAtUtc.Ticks ?? 0L);
+            hc.Add(r.MemberIds.Count);
+            foreach (var mid in r.MemberIds) hc.Add(mid);
+        }
+
+        return hc.ToHashCode();
+    }
+
+    private Dictionary<string, int> CaptureAllUserPrefHashesLocked()
+    {
+        var userIds = ClearedBeforeUtc.Keys
+            .Concat(HiddenFileIdsByUser.Keys)
+            .Concat(HiddenMessageIdsByUser.Keys)
+            .Concat(MutedConversationsByUser.Keys)
+            .Concat(AutoCleanEnabledByUser.Keys)
+            .Concat(AutoCleanDaysByUser.Keys)
+            .Distinct()
+            .ToList();
+
+        var result = new Dictionary<string, int>();
+        foreach (var uid in userIds)
+        {
+            var hc = new HashCode();
+            if (ClearedBeforeUtc.TryGetValue(uid, out var cb))
+            {
+                foreach (var kv in cb) { hc.Add(kv.Key); hc.Add(kv.Value.Ticks); }
+            }
+            if (HiddenFileIdsByUser.TryGetValue(uid, out var hf))
+            {
+                hc.Add(hf.Count);
+                foreach (var id in hf) hc.Add(id);
+            }
+            if (HiddenMessageIdsByUser.TryGetValue(uid, out var hm))
+            {
+                hc.Add(hm.Count);
+                foreach (var id in hm) hc.Add(id);
+            }
+            if (MutedConversationsByUser.TryGetValue(uid, out var mc))
+            {
+                hc.Add(mc.Count);
+                foreach (var id in mc) hc.Add(id);
+            }
+            hc.Add(AutoCleanEnabledByUser.TryGetValue(uid, out var ac) && ac);
+            hc.Add(AutoCleanDaysByUser.TryGetValue(uid, out var ad) ? ad : 90);
+            result[uid] = hc.ToHashCode();
+        }
+        return result;
+    }
+
+    public LanHybridClient.LanSyncStateDocument BuildLanSyncDocument()
+    {
+        lock (SyncRoot)
+        {
+            return new LanHybridClient.LanSyncStateDocument
+            {
+                Revision = RemoteSyncRevision,
+                MetadataUpdatedUtc = MetadataUpdatedUtc,
+                Accounts = Accounts.Select(a => new DemoAccountRecord
+                {
+                    Password = a.Password,
+                    AvatarBgHex = a.AvatarBgHex,
+                    AvatarFgHex = a.AvatarFgHex,
+                    MustChangePassword = a.MustChangePassword,
+                    User = new UserDto
+                    {
+                        UserId = a.User.UserId,
+                        Username = a.User.Username,
+                        FullName = a.User.FullName,
+                        Email = a.User.Email,
+                        Role = a.User.Role,
+                        Status = a.User.Status,
+                        Presence = a.User.Presence,
+                        ClassId = a.User.ClassId,
+                        CreatedAtUtc = a.User.CreatedAtUtc,
+                        LastSeenAtUtc = a.User.LastSeenAtUtc
+                    }
+                }).ToList(),
+                Classes = Classes.ToList(),
+                Rooms = Rooms.ToList(),
+                DeletedRoomIds = DeletedRoomIds.ToList(),
+                DeletedClassIds = DeletedClassIds.ToList(),
+                MessagesByConversation = MessagesByConversation.ToDictionary(
+                    k => k.Key,
+                    v => v.Value.ToList()),
+                RecalledMessageIds = RecalledMessageIds.ToList(),
+                LocalFiles = LocalFiles.Select(f => new FileManifestDto
+                {
+                    FileId = f.FileId,
+                    FileName = f.FileName,
+                    Extension = f.Extension,
+                    Category = f.Category,
+                    RoomOrPartnerId = f.RoomOrPartnerId,
+                    IsRoom = f.IsRoom,
+                    SenderId = f.SenderId,
+                    SenderName = f.SenderName,
+                    FileSizeBytes = f.FileSizeBytes,
+                    Sha256Checksum = f.Sha256Checksum,
+                    LocalRelativePath = f.LocalRelativePath,
+                    LocalFullPath = string.Empty,
+                    DownloadedAtUtc = f.DownloadedAtUtc,
+                    LastAccessedAtUtc = f.LastAccessedAtUtc
+                }).ToList(),
+                PrefsUpdatedByUser = new Dictionary<string, DateTime>(PrefsUpdatedByUser),
+                ClearedBeforeUtc = ClearedBeforeUtc.ToDictionary(k => k.Key, v => new Dictionary<string, DateTime>(v.Value)),
+                HiddenFileIdsByUser = HiddenFileIdsByUser.ToDictionary(k => k.Key, v => v.Value.ToList()),
+                HiddenMessageIdsByUser = HiddenMessageIdsByUser.ToDictionary(k => k.Key, v => v.Value.ToList()),
+                MutedConversationsByUser = MutedConversationsByUser.ToDictionary(k => k.Key, v => v.Value.ToList()),
+                AutoCleanEnabledByUser = new Dictionary<string, bool>(AutoCleanEnabledByUser),
+                AutoCleanDaysByUser = new Dictionary<string, int>(AutoCleanDaysByUser)
+            };
+        }
+    }
+
+    public (int AddedMessages, int AddedFiles) MergeFromRemoteLanState(
+        long serverRevision,
+        LanHybridClient.LanSyncStateDocument remote,
+        string? currentUserId)
+    {
+        ExternalSyncDiff? diff = null;
+        int addedMessages = 0;
+        int addedFiles = 0;
+
+        WithCrossProcessMutex(() =>
+        {
+            lock (SyncRoot)
+            {
+                var snap = ReadSnapshotLocked();
+                if (snap is not null && snap.SchemaVersion == CurrentSchemaVersion && snap.Revision > _appliedRevision)
+                {
+                    ApplySnapshotLocked(snap);
+                    CaptureBaselineLocked();
+                }
+
+                var previousRoomIds = Rooms.Select(r => r.RoomId).ToHashSet();
+                var previousPins = new Dictionary<string, string?>(_knownPinnedSignatureByRoom);
+                var previousRoomHashes = new Dictionary<string, int>(_knownRoomMemberHashById);
+                var previousMsgIds = new HashSet<string>(_knownMessageIds);
+                var previousRecalledIds = new HashSet<string>(_knownRecalledIds);
+
+                foreach (var dr in remote.DeletedRoomIds ?? Enumerable.Empty<string>())
+                {
+                    if (!DeletedRoomIds.Contains(dr)) DeletedRoomIds.Add(dr);
+                }
+                foreach (var dc in remote.DeletedClassIds ?? Enumerable.Empty<string>())
+                {
+                    if (!DeletedClassIds.Contains(dc)) DeletedClassIds.Add(dc);
+                }
+
+                if (remote.MetadataUpdatedUtc > MetadataUpdatedUtc || (MetadataUpdatedUtc == DateTime.MinValue && remote.Accounts.Count > 0))
+                {
+                    MetadataUpdatedUtc = remote.MetadataUpdatedUtc;
+                    if (remote.Accounts.Count > 0)
+                    {
+                        Accounts.Clear();
+                        Accounts.AddRange(remote.Accounts);
+                    }
+                    if (remote.Classes.Count > 0)
+                    {
+                        Classes.Clear();
+                        Classes.AddRange(remote.Classes);
+                    }
+                    if (remote.Rooms.Count > 0)
+                    {
+                        Rooms.Clear();
+                        Rooms.AddRange(remote.Rooms);
+                    }
+                }
+
+                Rooms.RemoveAll(r => DeletedRoomIds.Contains(r.RoomId));
+                Classes.RemoveAll(c => DeletedClassIds.Contains(c.ClassId));
+
+                foreach (var rid in remote.RecalledMessageIds ?? Enumerable.Empty<string>())
+                {
+                    RecalledMessageIds.Add(rid);
+                }
+
+                // Hợp nhất tin nhắn (Union theo MessageId, KHÔNG ghi đè)
+                foreach (var kvp in remote.MessagesByConversation ?? new())
+                {
+                    if (!MessagesByConversation.TryGetValue(kvp.Key, out var list))
+                    {
+                        list = new List<MessageDto>();
+                        MessagesByConversation[kvp.Key] = list;
+                    }
+
+                    var localMsgById = list.ToDictionary(m => m.MessageId, m => m);
+                    foreach (var rm in kvp.Value)
+                    {
+                        if (!localMsgById.ContainsKey(rm.MessageId))
+                        {
+                            // Kiểm tra nếu tệp đính kèm đã tồn tại trên đĩa máy này
+                            rm.LocalFilePath = FindExistingLocalFilePathLocked(rm.AttachmentFileId, rm.AttachmentFileName, currentUserId);
+                            list.Add(rm);
+                            localMsgById[rm.MessageId] = rm;
+                            addedMessages++;
+                        }
+                    }
+
+                    list.Sort((a, b) => a.ServerTimestampUtc.CompareTo(b.ServerTimestampUtc));
+                }
+
+                // Hợp nhất danh mục tệp theo FileId, giữ nguyên LocalFullPath hợp lệ của máy hiện tại
+                var localFilesById = LocalFiles.ToDictionary(f => f.FileId, f => f);
+                foreach (var rf in remote.LocalFiles ?? Enumerable.Empty<FileManifestDto>())
+                {
+                    if (localFilesById.TryGetValue(rf.FileId, out var existing))
+                    {
+                        if (string.IsNullOrWhiteSpace(existing.Sha256Checksum) && !string.IsNullOrWhiteSpace(rf.Sha256Checksum))
+                        {
+                            existing.Sha256Checksum = rf.Sha256Checksum;
+                        }
+                        continue;
+                    }
+
+                    var localCandidate = FindExistingLocalFilePathByShaOrNameLocked(
+                        rf.Sha256Checksum,
+                        rf.RoomOrPartnerId,
+                        rf.FileName,
+                        currentUserId);
+
+                    var mergedEntry = new FileManifestDto
+                    {
+                        FileId = rf.FileId,
+                        FileName = rf.FileName,
+                        Extension = rf.Extension,
+                        Category = rf.Category,
+                        RoomOrPartnerId = rf.RoomOrPartnerId,
+                        IsRoom = rf.IsRoom,
+                        SenderId = rf.SenderId,
+                        SenderName = rf.SenderName,
+                        FileSizeBytes = rf.FileSizeBytes,
+                        Sha256Checksum = rf.Sha256Checksum,
+                        LocalRelativePath = rf.LocalRelativePath,
+                        LocalFullPath = localCandidate ?? string.Empty,
+                        DownloadedAtUtc = rf.DownloadedAtUtc,
+                        LastAccessedAtUtc = rf.LastAccessedAtUtc
+                    };
+                    LocalFiles.Add(mergedEntry);
+                    localFilesById[mergedEntry.FileId] = mergedEntry;
+                    addedFiles++;
+                }
+
+                LocalFiles.Sort((a, b) => b.DownloadedAtUtc.CompareTo(a.DownloadedAtUtc));
+
+                // Hợp nhất tùy chọn riêng từng UserId nếu trên Server mới hơn
+                foreach (var prefKvp in remote.PrefsUpdatedByUser ?? new())
+                {
+                    var uid = prefKvp.Key;
+                    PrefsUpdatedByUser.TryGetValue(uid, out var localPrefTime);
+                    if (prefKvp.Value > localPrefTime)
+                    {
+                        PrefsUpdatedByUser[uid] = prefKvp.Value;
+                        if (remote.ClearedBeforeUtc.TryGetValue(uid, out var cb))
+                            ClearedBeforeUtc[uid] = new Dictionary<string, DateTime>(cb);
+                        if (remote.HiddenFileIdsByUser.TryGetValue(uid, out var hf))
+                            HiddenFileIdsByUser[uid] = hf.Distinct().ToList();
+                        if (remote.HiddenMessageIdsByUser.TryGetValue(uid, out var hm))
+                            HiddenMessageIdsByUser[uid] = hm.Distinct().ToList();
+                        if (remote.MutedConversationsByUser.TryGetValue(uid, out var mc))
+                            MutedConversationsByUser[uid] = mc.Distinct().ToList();
+                        if (remote.AutoCleanEnabledByUser.TryGetValue(uid, out var ac))
+                            AutoCleanEnabledByUser[uid] = ac;
+                        if (remote.AutoCleanDaysByUser.TryGetValue(uid, out var ad))
+                            AutoCleanDaysByUser[uid] = ad;
+                    }
+                }
+
+                RemoteSyncRevision = Math.Max(RemoteSyncRevision, serverRevision);
+
+                var newMessages = MessagesByConversation.Values
+                    .SelectMany(list => list)
+                    .Where(m => !previousMsgIds.Contains(m.MessageId))
+                    .OrderBy(m => m.ServerTimestampUtc)
+                    .ToList();
+
+                var newlyRecalled = RecalledMessageIds
+                    .Where(id => !previousRecalledIds.Contains(id))
+                    .ToList();
+
+                var pinnedChanges = new List<(string RoomId, PinnedNoticeDto? Notice)>();
+                var updatedRooms = new List<RoomDto>();
+                foreach (var room in Rooms)
+                {
+                    var newSig = BuildPinnedSignature(room.PinnedNotice);
+                    previousPins.TryGetValue(room.RoomId, out var oldSig);
+                    if (!string.Equals(newSig, oldSig, StringComparison.Ordinal))
+                    {
+                        pinnedChanges.Add((room.RoomId, room.PinnedNotice));
+                    }
+
+                    var newHash = ComputeRoomHash(room);
+                    if (!previousRoomHashes.TryGetValue(room.RoomId, out var oldHash) || oldHash != newHash)
+                    {
+                        updatedRooms.Add(room);
+                    }
+                }
+
+                var currentRoomIds = Rooms.Select(r => r.RoomId).ToHashSet();
+                var deletedRoomIds = previousRoomIds.Where(id => !currentRoomIds.Contains(id)).ToList();
+
+                if (newMessages.Count > 0 || newlyRecalled.Count > 0 || pinnedChanges.Count > 0 || updatedRooms.Count > 0 || deletedRoomIds.Count > 0 || addedFiles > 0)
+                {
+                    diff = new ExternalSyncDiff
+                    {
+                        HasChanges = true,
+                        NewMessages = newMessages,
+                        NewlyRecalledMessageIds = newlyRecalled,
+                        PinnedChanges = pinnedChanges,
+                        UpdatedRooms = updatedRooms,
+                        DeletedRoomIds = deletedRoomIds,
+                        NewLogs = new List<ConnectionLogDto>()
+                    };
+                }
+
+                var nextSnap = BuildSnapshotLocked(_appliedRevision + 1);
+                WriteSnapshotAtomicLocked(nextSnap);
+                _appliedRevision = nextSnap.Revision;
+                CaptureBaselineLocked();
+            }
+        });
+
+        if (diff is { HasChanges: true })
+        {
+            var d = Application.Current?.Dispatcher;
+            if (d is not null && !d.CheckAccess())
+            {
+                d.InvokeAsync(() => ExternalSyncApplied?.Invoke(diff));
+            }
+            else
+            {
+                ExternalSyncApplied?.Invoke(diff);
+            }
+        }
+
+        return (addedMessages, addedFiles);
+    }
+
+    public List<string> GetAvailableLocalSha256s()
+    {
+        lock (SyncRoot)
+        {
+            return LocalFiles
+                .Where(f => !string.IsNullOrWhiteSpace(f.Sha256Checksum)
+                         && !string.IsNullOrWhiteSpace(f.LocalFullPath)
+                         && File.Exists(f.LocalFullPath))
+                .Select(f => f.Sha256Checksum)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    public string? ResolveLocalPathBySha256(string sha256)
+    {
+        if (string.IsNullOrWhiteSpace(sha256)) return null;
+        lock (SyncRoot)
+        {
+            return LocalFiles.FirstOrDefault(f =>
+                string.Equals(f.Sha256Checksum, sha256, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(f.LocalFullPath)
+                && File.Exists(f.LocalFullPath))?.LocalFullPath;
+        }
+    }
+
+    public (int CachedFilesCount, int TotalFilesCount, long CachedBytes) GetLocalCacheStats(string currentUserId)
+    {
+        lock (SyncRoot)
+        {
+            var visible = LocalFiles.Where(f => !IsFileHiddenForUser(currentUserId, f.FileId)).ToList();
+            var cached = visible.Where(f => !string.IsNullOrWhiteSpace(f.LocalFullPath) && File.Exists(f.LocalFullPath)).ToList();
+            long bytes = cached.Sum(f =>
+            {
+                try { return new FileInfo(f.LocalFullPath!).Length; }
+                catch { return f.FileSizeBytes; }
+            });
+            return (cached.Count, visible.Count, bytes);
+        }
+    }
+
+    public (int ClearedCount, long FreedBytes) ClearDownloadedLocalCacheFiles(string currentUserId)
+    {
+        int cleared = 0;
+        long freed = 0;
+
+        MutateAndSave(() =>
+        {
+            var localDataRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "LocalData"));
+            foreach (var f in LocalFiles)
+            {
+                if (string.IsNullOrWhiteSpace(f.LocalFullPath) || !File.Exists(f.LocalFullPath))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var full = Path.GetFullPath(f.LocalFullPath);
+                    if (full.StartsWith(localDataRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        freed += new FileInfo(full).Length;
+                        File.Delete(full);
+                        f.LocalFullPath = string.Empty;
+                        cleared++;
+                    }
+                }
+                catch
+                {
+                    // Bỏ qua nếu tệp đang được phần mềm khác mở
+                }
+            }
+
+            foreach (var msgList in MessagesByConversation.Values)
+            {
+                foreach (var m in msgList)
+                {
+                    if (!string.IsNullOrWhiteSpace(m.LocalFilePath) && !File.Exists(m.LocalFilePath))
+                    {
+                        m.LocalFilePath = null;
+                    }
+                }
+            }
+        });
+
+        return (cleared, freed);
+    }
+
+    private string? FindExistingLocalFilePathLocked(string? fileId, string? fileName, string? currentUserId)
+    {
+        if (!string.IsNullOrWhiteSpace(fileId))
+        {
+            var mf = LocalFiles.FirstOrDefault(f => f.FileId == fileId);
+            if (mf is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(mf.LocalFullPath) && File.Exists(mf.LocalFullPath))
+                {
+                    return mf.LocalFullPath;
+                }
+                return FindExistingLocalFilePathByShaOrNameLocked(mf.Sha256Checksum, mf.RoomOrPartnerId, mf.FileName, currentUserId);
+            }
+        }
+        return null;
+    }
+
+    private string? FindExistingLocalFilePathByShaOrNameLocked(string? sha256, string? roomOrPartnerId, string? fileName, string? currentUserId)
+    {
+        if (!string.IsNullOrWhiteSpace(sha256))
+        {
+            var bySha = LocalFiles.FirstOrDefault(f =>
+                string.Equals(f.Sha256Checksum, sha256, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(f.LocalFullPath)
+                && File.Exists(f.LocalFullPath));
+            if (bySha is not null)
+            {
+                return bySha.LocalFullPath;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentUserId) && !string.IsNullOrWhiteSpace(fileName))
+        {
+            var sub = string.IsNullOrWhiteSpace(roomOrPartnerId) ? "General" : roomOrPartnerId;
+            var candidate = Path.Combine(AppContext.BaseDirectory, "LocalData", currentUserId, "Files", sub, fileName);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private void CaptureBaselineLocked()

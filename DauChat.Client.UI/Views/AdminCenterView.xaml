@@ -879,6 +879,83 @@
                             </StackPanel>
                         </Border>
                     </Grid>
+
+                    <!-- Live CMD Server Console -->
+                    <Border Background="{StaticResource SurfaceWhiteBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="16">
+                        <StackPanel>
+                            <Border BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="0,0,0,1" Padding="20,14">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <StackPanel>
+                                            <TextBlock Text="Console Server (Live CMD)"
+                                                       FontSize="14.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="Đọc trực tiếp luồng nhật ký từ cửa sổ lệnh DauChat.Server qua TCP"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Border Margin="14,0,0,0"
+                                                Padding="10,4"
+                                                CornerRadius="10"
+                                                VerticalAlignment="Center"
+                                                Background="#ECFDF5">
+                                            <TextBlock Text="{Binding ServerLogSourceBadge}"
+                                                       FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="10.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="#047857" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <CheckBox Content="Tự động cập nhật (2s)"
+                                                  IsChecked="{Binding AutoRefreshServerLog}"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,12,0"
+                                                  FontSize="12"
+                                                  Foreground="{StaticResource TextBodyBrush}" />
+                                        <Button Style="{StaticResource SecondaryButtonStyle}"
+                                                MinHeight="30"
+                                                Padding="12,4"
+                                                Margin="0,0,8,0"
+                                                FontSize="11.5"
+                                                Content="Sao chép"
+                                                Command="{Binding CopyServerLogCommand}" />
+                                        <Button Style="{StaticResource IconButtonStyle}"
+                                                Width="32" Height="32"
+                                                Command="{Binding RefreshServerConsoleCommand}"
+                                                ToolTip="Đọc lại log CMD Server ngay">
+                                            <Path Data="{StaticResource IconRefresh}" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.9" Width="14" Height="14" Stretch="Uniform" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <Border Background="#0F172A"
+                                    CornerRadius="0,0,16,16"
+                                    Padding="14,12">
+                                <TextBox Text="{Binding ServerConsoleText, Mode=OneWay}"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="NoWrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         MinHeight="240"
+                                         MaxHeight="360"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="#E2E8F0"
+                                         CaretBrush="#E2E8F0"
+                                         FontFamily="Consolas"
+                                         FontSize="12" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>

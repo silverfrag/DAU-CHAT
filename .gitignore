@@ -11,7 +11,11 @@ obj/
 
 ## DAU Chat Local & Temp Data
 LocalData/
+ServerData/
+Data/
 ServerTempQueue/
+publish/
+Release/
 *.part
 *.jsonl
 *.idx
