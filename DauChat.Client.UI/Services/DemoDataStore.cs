@@ -525,7 +525,16 @@ internal sealed class DemoDataStore
                 var snap = ReadSnapshotLocked();
                 if (snap is not null && snap.SchemaVersion == CurrentSchemaVersion && snap.Accounts.Count > 0)
                 {
+                    var missingSysAdminOnDisk = !snap.Accounts.Any(a =>
+                        string.Equals(a.User.UserId, "u_sysadmin_demo", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(a.User.Username, "sysadmin", StringComparison.OrdinalIgnoreCase));
                     ApplySnapshotLocked(snap);
+                    if (missingSysAdminOnDisk)
+                    {
+                        var repaired = BuildSnapshotLocked(Math.Max(1, snap.Revision + 1));
+                        WriteSnapshotAtomicLocked(repaired);
+                        _appliedRevision = repaired.Revision;
+                    }
                     CaptureBaselineLocked();
                     return;
                 }
@@ -758,6 +767,7 @@ internal sealed class DemoDataStore
 
         Accounts.Clear();
         Accounts.AddRange(snap.Accounts);
+        EnsureBuiltInSystemAccountsLocked();
 
         Classes.Clear();
         Classes.AddRange(snap.Classes);
@@ -1043,6 +1053,7 @@ internal sealed class DemoDataStore
                     {
                         Accounts.Clear();
                         Accounts.AddRange(remote.Accounts);
+                        EnsureBuiltInSystemAccountsLocked();
                     }
                     if (remote.Classes.Count > 0)
                     {
@@ -1392,27 +1403,43 @@ internal sealed class DemoDataStore
         return hc.ToHashCode();
     }
 
+    private static DemoAccountRecord CreateSysAdminSeedAccount() => new()
+    {
+        Password = "123456",
+        AvatarBgHex = "#EEF2FF",
+        AvatarFgHex = "#4338CA",
+        User = new UserDto
+        {
+            UserId = "u_sysadmin_demo",
+            Username = "sysadmin",
+            FullName = "Kỹ sư Vận hành Server (SysAdmin)",
+            Email = "sysadmin@dau.edu.vn",
+            Role = UserRole.System,
+            Status = AccountStatus.Active,
+            Presence = PresenceStatus.Online,
+            LastSeenAtUtc = DateTime.UtcNow
+        }
+    };
+
+    private bool EnsureBuiltInSystemAccountsLocked()
+    {
+        var hasSysAdmin = Accounts.Any(a =>
+            string.Equals(a.User.UserId, "u_sysadmin_demo", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a.User.Username, "sysadmin", StringComparison.OrdinalIgnoreCase));
+        if (hasSysAdmin)
+        {
+            return false;
+        }
+
+        Accounts.Insert(0, CreateSysAdminSeedAccount());
+        return true;
+    }
+
     private void SeedAccountsAndClasses()
     {
         Accounts.AddRange(new[]
         {
-            new DemoAccountRecord
-            {
-                Password = "123456",
-                AvatarBgHex = "#EEF2FF",
-                AvatarFgHex = "#4338CA",
-                User = new UserDto
-                {
-                    UserId = "u_sysadmin_demo",
-                    Username = "sysadmin",
-                    FullName = "Kỹ sư Vận hành Server (SysAdmin)",
-                    Email = "sysadmin@dau.edu.vn",
-                    Role = UserRole.System,
-                    Status = AccountStatus.Active,
-                    Presence = PresenceStatus.Online,
-                    LastSeenAtUtc = DateTime.UtcNow
-                }
-            },
+            CreateSysAdminSeedAccount(),
             new DemoAccountRecord
             {
                 Password = "123456",
