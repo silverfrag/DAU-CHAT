@@ -36,38 +36,38 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
 ## 3. THIẾT LẬP MẠNG & TƯỜNG LỬA TRƯỚC KHI CHẠY (BẮT BUỘC)
 
 ### Bước 1: Chuẩn bị trên Laptop 1 (Máy chạy Server)
-1. **Biên dịch phiên bản mới nhất:**
-   ```powershell
-   dotnet build e:\DAU-Chat-Team5\DauChat.sln
-   ```
-2. **Lấy địa chỉ IPv4 LAN của Laptop 1:**
+1. **Lấy địa chỉ IPv4 LAN của Laptop 1:**
    - Nhấn `Win + R` → gõ `cmd` → nhập `ipconfig`.
    - Xem mục `Wireless LAN adapter Wi-Fi`, ghi lại dòng **IPv4 Address** (ví dụ: `192.168.43.105`).
-3. **Mở tường lửa Windows cho 2 cổng TCP `9050` và `9051`:**
+2. **Mở tường lửa Windows cho 2 cổng TCP `9050` và `9051`:**
    - **Cổng `9050`**: Socket TCP chính (`NetworkService` — truyền gói chat, đăng nhập, heartbeat, telemetry log).
    - **Cổng `9051`**: Kênh **Hybrid Sync Hub** (đồng bộ đa thiết bị Merge, Peer-Relay Chunk 64KB, Hot-Cache TTL 24h & stream CMD Server Log cho Admin UI).
-   - Mở PowerShell bằng quyền **Administrator** trên Laptop 1 và chạy 1 lệnh sau:
+   - Nhấp đúp file **`Mo_Firewall_9050_9051.bat`** trong `publish\DAU-Chat-Server-win-x64\` (chọn *Yes* khi hiện UAC), **HOẶC** mở PowerShell bằng quyền **Administrator** và chạy:
      ```powershell
      New-NetFirewallRule -DisplayName "DAU Chat Server (9050-9051)" -Direction Inbound -LocalPort 9050,9051 -Protocol TCP -Action Allow
      ```
-4. **Khởi chạy `DauChat.Server.exe`:**
-   - Chạy file: `DauChat.Server\bin\Debug\net10.0\DauChat.Server.exe` (hoặc chạy `Run_DAU_Chat_Demo.bat` nếu test trên 1 máy).
+3. **Khởi chạy `DauChat.Server.exe`:**
+   - Chạy bản đóng gói độc lập: `publish\DAU-Chat-Server-win-x64\DauChat.Server.exe` (không cần cài .NET 10) **hoặc** chạy `Run_DAU_Chat_Demo.bat` nếu clone repo.
    - Trên màn hình console UTF-8 sẽ hiện lần lượt:
      - `[INIT          ] Metadata SQLite đã sẵn sàng (admin / Admin@123).`
      - `[HYBRID_HUB    ] Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL 24h) đang mở tại cổng 9051.`
      - `[SOCKET        ] Socket Server đang lắng nghe tại 127.0.0.1:9050.`
      - `[READY         ] TV3 Metadata + TV5 Vault Handler đã đăng ký. Đang chờ kết nối từ Client...`
-   - Log cũng được lưu liên tục theo ngày tại `DauChat.Server\bin\Debug\net10.0\Data\Logs\server-YYYY-MM-DD.log`.
+   - Nhật ký hoạt động được lưu liên tục theo ngày trong thư mục con `Data\Logs\server-YYYY-MM-DD.log` ngay cạnh file `DauChat.Server.exe`.
 
 ---
 
-### Bước 2: Chuẩn bị trên các Laptop Client (Laptop 2, 3, 4)
-1. Chép (hoặc build trên từng máy) toàn bộ thư mục xuất bản / debug:
-   - `DauChat.Client.UI\bin\Debug\net10.0-windows\` (chứa `DauChat.Client.UI.exe` và các `.dll` đi kèm; các máy cần cài sẵn **.NET 10.0 Desktop Runtime**).
-2. Mở **`DauChat.Client.UI.exe`** trên từng laptop:
+### Bước 2: Gửi & Chạy trên các Laptop Client (Laptop 2, 3, 4)
+1. **Cách 1 (Khuyên dùng — Gửi file `.exe` Release độc lập, KHÔNG cần cài .NET 10 hay Git):**
+   - Gửi file **`DAU-Chat-Client-v1.0-win-x64.zip`** (hoặc gửi trực tiếp **`DauChat.Client.UI.exe`** trong `publish\DAU-Chat-Client-win-x64\`) cho các thành viên qua **Zalo (dạng File gốc) / Google Drive / USB**.
+   - Trên máy thành viên: giải nén (nếu dùng `.zip`) vào một thư mục riêng (ví dụ `D:\DAUChat\`) và nhấp đúp **`DauChat.Client.UI.exe`**.
+   - *(Lưu ý: Lần đầu mở file `.exe` chưa ký số, nếu Windows hiện khung xanh **Windows protected your PC**, bấm **More info** → **Run anyway**; nếu Windows Firewall hỏi quyền mạng, tích cả **Private & Public** → **Allow access**.)*
+2. **Cách 2 (Dành cho thành viên đã clone Git & cài .NET 10 SDK):**
+   - Chạy `git pull origin main` rồi mở **`Run_DAU_Chat_Demo.bat`** (hoặc `dotnet run --project DauChat.Client.UI`).
+3. **Trỏ kết nối về Máy chủ LAN (Laptop 1) và Đăng nhập:**
    - Tại màn hình Đăng nhập, nhấn nút **`[ Máy chủ TCP ]`** (nằm ở dòng cấu hình bên dưới).
    - Nhập **Địa chỉ IP Máy chủ:** IPv4 của Laptop 1 (ví dụ `192.168.43.105`).
-   - Nhập **Cổng TCP:** **`9050`** *(ứng dụng tự động suy ra cổng Hybrid Hub là `9050 + 1 = 9051`)*.
+   - Nhập **Cổng TCP:** **`9050`** *(ứng dụng tự động nối đồng thời cổng Hybrid Hub `9051`)*.
    - Nhập tài khoản / mật khẩu tương ứng ở Bảng Mục 2 và nhấn **Đăng nhập vào DAU Chat**.
 
 ---
