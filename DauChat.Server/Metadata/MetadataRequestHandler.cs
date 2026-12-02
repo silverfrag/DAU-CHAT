@@ -9,11 +9,13 @@ namespace DauChat.Server.Metadata;
 public sealed class MetadataRequestHandler
 {
     private readonly string _databasePath;
+    private readonly Action<string, string, string>? _onAuditLog;
 
-    public MetadataRequestHandler(string databasePath)
+    public MetadataRequestHandler(string databasePath, Action<string, string, string>? onAuditLog = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         _databasePath = databasePath;
+        _onAuditLog = onAuditLog;
     }
 
     public async void HandlePacket(object? sender, NetworkPacket packet)
@@ -42,9 +44,10 @@ public sealed class MetadataRequestHandler
 
     public async Task<NetworkPacket?> HandleAsync(NetworkPacket packet, CancellationToken cancellationToken = default)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            return packet.Type switch
+            var result = packet.Type switch
             {
                 PacketType.LoginRequest => await LoginAsync(packet, cancellationToken),
                 PacketType.LogoutRequest => await LogoutAsync(packet, cancellationToken),
@@ -74,12 +77,35 @@ public sealed class MetadataRequestHandler
                 PacketType.LinkClassRoomRequest => await LinkClassRoomAsync(packet, cancellationToken),
                 _ => null
             };
+            sw.Stop();
+            if (result is not null)
+            {
+                var ok = !(result.PayloadJson?.Contains("\"Success\":false", StringComparison.OrdinalIgnoreCase) ?? false);
+                var opCat = ok ? DescribeSqlOp(packet.Type) : "SQLITE_DENIED";
+                _onAuditLog?.Invoke(
+                    opCat,
+                    string.IsNullOrWhiteSpace(packet.SenderId) ? "anonymous" : packet.SenderId,
+                    $"SQLite {packet.Type} ({sw.ElapsedMilliseconds}ms) | Trạng thái={(ok ? "OK" : "REJECTED")}");
+            }
+            return result;
         }
         catch (SqliteException ex)
         {
+            _onAuditLog?.Invoke("SQLITE_ERR", packet.SenderId ?? "SERVER", $"SQLite {packet.Type} lỗi: {ex.Message}");
             return Error(packet, ResponseType(packet.Type), ex.Message, "METADATA_ERROR");
         }
     }
+
+    private static string DescribeSqlOp(PacketType t) => t switch
+    {
+        PacketType.LoginRequest or PacketType.GetProfileRequest or PacketType.GetUsersRequest
+            or PacketType.GetRoomMembersRequest or PacketType.GetClassesRequest or PacketType.GetClassMembersRequest => "SQLITE_SELECT",
+        PacketType.CreateUserRequest or PacketType.CreateRoomRequest or PacketType.CreateClassRequest
+            or PacketType.AddRoomMembersRequest or PacketType.AddClassMembersRequest or PacketType.LinkClassRoomRequest => "SQLITE_INSERT",
+        PacketType.DeleteRoomRequest or PacketType.DeleteClassRequest
+            or PacketType.RemoveRoomMemberRequest or PacketType.RemoveClassMembersRequest => "SQLITE_DELETE",
+        _ => "SQLITE_UPDATE"
+    };
 
     private async Task<NetworkPacket> LoginAsync(NetworkPacket packet, CancellationToken ct)
     {

@@ -273,7 +273,21 @@
                                 </Border>
 
                                 <StackPanel x:Name="NavButtonsPanel" HorizontalAlignment="Center">
-                                    <!-- Quản trị (Chỉ hiện cho tài khoản Admin - màn hình chính của Admin) -->
+                                    <!-- Vận hành Server & Log (Chỉ hiện cho tài khoản SysAdmin - UserRole.System) -->
+                                    <RadioButton x:Name="NavServerBtn"
+                                                 Tag="Server"
+                                                 Style="{StaticResource AppRailRadioStyle}"
+                                                 Visibility="{Binding IsSysAdmin, Converter={StaticResource BoolToVis}}"
+                                                 IsChecked="{Binding ActiveSection, Converter={StaticResource EnumEquals}, ConverterParameter=ServerOps, Mode=OneWay}"
+                                                 Command="{Binding NavigateCommand}"
+                                                 CommandParameter="ServerOps">
+                                        <Path Data="{StaticResource IconServer}"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                              StrokeThickness="2"
+                                              Width="19" Height="19" Stretch="Uniform" />
+                                    </RadioButton>
+
+                                    <!-- Quản trị Nghiệp vụ (Chỉ hiện cho tài khoản Admin - UserRole.Admin) -->
                                     <RadioButton x:Name="NavAdminBtn"
                                                  Tag="Quản trị"
                                      Style="{StaticResource AppRailRadioStyle}"
@@ -333,6 +347,7 @@
                                     <RadioButton x:Name="NavRoomsBtn"
                                                  Tag="{Binding RoomsNavLabel}"
                                      Style="{StaticResource AppRailRadioStyle}"
+                                     Visibility="{Binding CanAccessRooms, Converter={StaticResource BoolToVis}}"
                                      IsChecked="{Binding ActiveSection, Converter={StaticResource EnumEquals}, ConverterParameter=Rooms, Mode=OneWay}"
                                      Command="{Binding NavigateCommand}"
                                      CommandParameter="Rooms">
@@ -449,6 +464,10 @@
                     <views:AdminCenterView x:Name="AdminModuleView"
                                            DataContext="{Binding Admin}"
                                            Visibility="{Binding DataContext.ActiveSection, ElementName=MainContentHost, Converter={StaticResource EnumEqualsToVis}, ConverterParameter=Admin}" />
+
+                    <views:ServerOpsView x:Name="ServerOpsModuleView"
+                                         DataContext="{Binding ServerOps}"
+                                         Visibility="{Binding DataContext.ActiveSection, ElementName=MainContentHost, Converter={StaticResource EnumEqualsToVis}, ConverterParameter=ServerOps}" />
                 </Grid>
             </Grid>
 

@@ -161,6 +161,8 @@ public sealed class MainShellViewModel : ObservableObject
             (roomId, roomName) => OpenMembersManagerModal(false, roomId, roomName),
             OpenRoomInChatAsync);
 
+        ServerOps = new ServerOpsViewModel(ShowToast);
+
         var host = ClientServiceHost.Current;
         host.DemoAuthRoom.ForceLoggedOut += OnForceLoggedOut;
         host.DemoStore.ExternalSyncApplied += diff => { _ = OnExternalSyncAppliedAsync(); };
@@ -172,7 +174,7 @@ public sealed class MainShellViewModel : ObservableObject
                 await NavigateToAsync(section);
             }
         });
-        NavigateHomeCommand = new AsyncRelayCommand(() => NavigateToAsync(IsAdmin ? NavSection.Admin : NavSection.Messages));
+        NavigateHomeCommand = new AsyncRelayCommand(() => NavigateToAsync(IsSysAdmin ? NavSection.ServerOps : (IsAdmin ? NavSection.Admin : NavSection.Messages)));
 
         OpenProfileCommand = new RelayCommand(OpenProfileModal);
         CloseModalsCommand = new RelayCommand(CloseAllModals);
@@ -250,6 +252,7 @@ public sealed class MainShellViewModel : ObservableObject
     public FilesLibraryViewModel Files { get; }
     public StorageBackupViewModel Storage { get; }
     public AdminCenterViewModel Admin { get; }
+    public ServerOpsViewModel ServerOps { get; }
 
     public ObservableCollection<ClassOptionItem> RoomClassOptions { get; } = new();
     public ObservableCollection<ClassOptionItem> AccountClassOptions { get; } = new();
@@ -345,10 +348,12 @@ public sealed class MainShellViewModel : ObservableObject
     }
 
     public bool IsChatViewVisible => ActiveSection is NavSection.Messages or NavSection.Rooms;
+    public bool IsSysAdmin => _currentRole == UserRole.System;
     public bool IsAdmin => _currentRole == UserRole.Admin;
     public bool IsLecturer => _currentRole == UserRole.GiangVien;
     public bool IsStudent => _currentRole == UserRole.SinhVien;
-    public bool IsNotAdmin => !IsAdmin;
+    public bool IsNotAdmin => _currentRole is UserRole.GiangVien or UserRole.SinhVien;
+    public bool CanAccessRooms => _currentRole is UserRole.Admin or UserRole.GiangVien or UserRole.SinhVien;
     public string RoomsNavLabel => IsAdmin ? "Phòng chat" : "Phòng học";
 
     public string CurrentUserName { get => _currentUserName; set => SetProperty(ref _currentUserName, value); }
@@ -569,19 +574,31 @@ public sealed class MainShellViewModel : ObservableObject
         SyncCurrentUserInfo(user);
         CloseAllModals();
 
-        var landing = user.Role == UserRole.Admin ? NavSection.Admin : NavSection.Messages;
+        var landing = user.Role switch
+        {
+            UserRole.System => NavSection.ServerOps,
+            UserRole.Admin => NavSection.Admin,
+            _ => NavSection.Messages
+        };
         ActiveSection = landing;
         Chat.RoomsOnly = user.Role == UserRole.Admin;
 
         await RefreshLookupsAsync();
-        await Chat.LoadAsync();
-
-        if (user.Role == UserRole.Admin)
+        if (user.Role == UserRole.System)
         {
+            ServerOps.SetPollingActive(true);
+            await ServerOps.RefreshAsync();
+        }
+        else if (user.Role == UserRole.Admin)
+        {
+            ServerOps.SetPollingActive(false);
+            await Chat.LoadAsync();
             await Admin.RefreshAsync();
         }
         else
         {
+            ServerOps.SetPollingActive(false);
+            await Chat.LoadAsync();
             if (user.Role == UserRole.GiangVien)
             {
                 await Classes.RefreshAsync();
@@ -640,15 +657,27 @@ public sealed class MainShellViewModel : ObservableObject
 
     public async Task NavigateToAsync(NavSection section)
     {
+        if (IsSysAdmin && section != NavSection.ServerOps)
+        {
+            ShowToast("Phân quyền RBAC: Tài khoản SysAdmin chuyên trách Vận hành & Log Server.");
+            return;
+        }
+
+        if (!IsSysAdmin && section == NavSection.ServerOps)
+        {
+            ShowToast("Phân quyền RBAC: Khu vực Vận hành Server & Log chỉ dành cho SysAdmin.");
+            return;
+        }
+
         if (IsAdmin && section is NavSection.Messages or NavSection.Classes or NavSection.Files or NavSection.Storage)
         {
-            ShowToast("Phân quyền RBAC: Tài khoản Admin chỉ thao tác trên Quản trị hệ thống và Phòng chat.");
+            ShowToast("Phân quyền RBAC: Tài khoản Admin Nghiệp vụ chỉ thao tác trên Quản trị (User/Lớp/Phòng) và Phòng chat.");
             return;
         }
 
         if (!IsAdmin && section == NavSection.Admin)
         {
-            ShowToast("Phân quyền RBAC: Chức năng Quản trị chỉ dành cho tài khoản Admin.");
+            ShowToast("Phân quyền RBAC: Chức năng Quản trị Nghiệp vụ chỉ dành cho tài khoản Admin.");
             return;
         }
 
@@ -659,8 +688,12 @@ public sealed class MainShellViewModel : ObservableObject
         }
 
         ActiveSection = section;
+        ServerOps.SetPollingActive(section == NavSection.ServerOps);
         switch (section)
         {
+            case NavSection.ServerOps:
+                await ServerOps.RefreshAsync();
+                break;
             case NavSection.Messages:
                 Chat.RoomsOnly = false;
                 await Chat.LoadAsync(Chat.SelectedConversation?.IsRoom == false ? Chat.SelectedConversation.Id : null);
@@ -719,15 +752,18 @@ public sealed class MainShellViewModel : ObservableObject
         CurrentPresence = user.Presence;
         CurrentUserRoleLabel = user.Role switch
         {
+            UserRole.System => "Vận hành Server (SysAdmin)",
             UserRole.Admin => "Quản trị viên",
             UserRole.GiangVien => "Giảng viên",
             _ => "Sinh viên"
         };
 
+        OnPropertyChanged(nameof(IsSysAdmin));
         OnPropertyChanged(nameof(IsAdmin));
         OnPropertyChanged(nameof(IsLecturer));
         OnPropertyChanged(nameof(IsStudent));
         OnPropertyChanged(nameof(IsNotAdmin));
+        OnPropertyChanged(nameof(CanAccessRooms));
         OnPropertyChanged(nameof(RoomsNavLabel));
         OnPropertyChanged(nameof(IsLecturerPickerVisible));
         OnPropertyChanged(nameof(IsRoomCreatorLecturerOrAdmin));
@@ -830,6 +866,7 @@ public sealed class MainShellViewModel : ObservableObject
         {
             if (!_isSessionActive) return;
             _isSessionActive = false;
+            ServerOps.SetPollingActive(false);
             CloseAllModals();
             _onLoggedOut(reason);
         });
@@ -1016,6 +1053,7 @@ public sealed class MainShellViewModel : ObservableObject
     {
         var user = ClientServiceHost.Current.AuthRoom.CurrentUser;
         _isSessionActive = false;
+        ServerOps.SetPollingActive(false);
         HasToast = false;
         ToastMessage = string.Empty;
         CloseAllModals();
@@ -1272,7 +1310,8 @@ public sealed class MainShellViewModel : ObservableObject
             var eligible = allRes.Data
                 .Where(u => !_existingMemberIds.Contains(u.UserId)
                          && u.Status == AccountStatus.Active
-                         && u.Role != UserRole.Admin)
+                         && u.Role != UserRole.Admin
+                         && u.Role != UserRole.System)
                 .OrderBy(u => u.Role == UserRole.SinhVien ? 0 : 1)
                 .ThenBy(u => u.Username);
 
@@ -1407,7 +1446,7 @@ public sealed class MainShellViewModel : ObservableObject
 
         foreach (var token in tokens)
         {
-            if (!allByUsername.TryGetValue(token, out var user) || user.Status != AccountStatus.Active || user.Role == UserRole.Admin)
+            if (!allByUsername.TryGetValue(token, out var user) || user.Status != AccountStatus.Active || user.Role == UserRole.Admin || user.Role == UserRole.System)
             {
                 unmatchedTokens.Add(token);
                 continue;

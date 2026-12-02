@@ -128,7 +128,8 @@ internal sealed class DemoMessagingService : IMessagingService
             var partners = _store.Accounts
                 .Where(a => a.User.UserId != currentUserId
                          && a.User.Status == AccountStatus.Active
-                         && a.User.Role != UserRole.Admin)
+                         && a.User.Role != UserRole.Admin
+                         && a.User.Role != UserRole.System)
                 .Select(a =>
                 {
                     var key = DemoDataStore.GetDirectConversationKey(currentUserId, a.User.UserId);

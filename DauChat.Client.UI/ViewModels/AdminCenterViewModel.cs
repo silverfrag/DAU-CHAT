@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Threading;
 using DauChat.Client.UI.Infrastructure;
 using DauChat.Client.UI.Models;
 using DauChat.Client.UI.Services;
@@ -10,6 +9,10 @@ using DauChat.Shared.Models;
 
 namespace DauChat.Client.UI.ViewModels;
 
+/// <summary>
+/// ViewModel cho phân hệ Admin Nghiệp vụ (Quản lý Tài khoản/RBAC, Lớp học phần, Phòng chat).
+/// Các tính năng vận hành TCP Server và nhật ký đã được tách sang ServerOpsViewModel (SysAdmin).
+/// </summary>
 public sealed class AdminCenterViewModel : ObservableObject
 {
     private readonly Action<string> _notify;
@@ -34,30 +37,11 @@ public sealed class AdminCenterViewModel : ObservableObject
     private int _totalUsersCount;
     private int _totalClassesCount;
     private int _totalRoomsCount;
-    private int _onlineClientsCount;
-    private string _packetsTodayText = "24.8K";
-    private string _totalBytesText = "1.15 GB";
-    private string _bytesBreakdownText = "↑ 0 B  •  ↓ 0 B";
-
-    private bool _isServerRunning;
-    private string _serverListenIp = "127.0.0.1";
-    private string _serverListenPortText = "9050";
-    private int _serverListenPort = 9050;
-    private string _liveListenIp = "127.0.0.1";
-    private int _liveListenPort = 9050;
-    private bool _isServerConfigDirty;
-    private string _serverUptimeText = "03d 07h";
-    private int _pendingQueueCount;
+    private int _lockedUsersCount;
 
     private List<AccountItemModel> _allUsers = new();
     private List<ClassItemModel> _allClasses = new();
     private List<RoomItemModel> _allRooms = new();
-
-    private readonly DispatcherTimer _serverLogTimer;
-    private string _serverConsoleText = "Đang chờ kết nối log từ DauChat.Server...";
-    private string _serverLogSourceBadge = "OFFLINE";
-    private bool _isServerLogLive;
-    private bool _autoRefreshServerLog = true;
 
     public AdminCenterViewModel(
         Action<string> notify,
@@ -151,45 +135,11 @@ public sealed class AdminCenterViewModel : ObservableObject
             }
         });
         DeleteRoomCommand = new AsyncRelayCommand(DeleteRoomAsync);
-
-        // Tab 4: Socket Server & Monitoring
-        ToggleServerCommand = new AsyncRelayCommand(ToggleServerAsync);
-        ApplyServerConfigCommand = new AsyncRelayCommand(ApplyServerConfigAsync);
-        CleanupPendingQueueCommand = new AsyncRelayCommand(CleanupPendingQueueAsync);
-        KickClientCommand = new AsyncRelayCommand(KickClientAsync);
-        RefreshServerConsoleCommand = new AsyncRelayCommand(RefreshServerConsoleAsync);
-        CopyServerLogCommand = new RelayCommand(() =>
-        {
-            if (!string.IsNullOrEmpty(ServerConsoleText))
-            {
-                Clipboard.SetText(ServerConsoleText);
-                _notify("Đã sao chép log CMD Server vào Clipboard.");
-            }
-        });
-
-        _serverLogTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromSeconds(2)
-        };
-        _serverLogTimer.Tick += async (_, _) =>
-        {
-            if (ActiveTab == AdminSubTab.ServerMonitoring && AutoRefreshServerLog)
-            {
-                await RefreshServerConsoleAsync();
-            }
-        };
-
-        ClientServiceHost.Current.Network.ConnectionLogAdded += (_, _) =>
-        {
-            Application.Current?.Dispatcher.InvokeAsync(() => _ = RefreshTelemetryAsync());
-        };
     }
 
     public ObservableCollection<AccountItemModel> FilteredUsers { get; } = new();
     public ObservableCollection<ClassItemModel> FilteredClasses { get; } = new();
     public ObservableCollection<RoomItemModel> FilteredRooms { get; } = new();
-    public ObservableCollection<ClientConnectionDto> ConnectedClients { get; } = new();
-    public ObservableCollection<ConnectionLogDto> ConnectionLogs { get; } = new();
 
     public ICommand SwitchTabCommand { get; }
     public ICommand RefreshCommand { get; }
@@ -213,71 +163,10 @@ public sealed class AdminCenterViewModel : ObservableObject
     public ICommand OpenRoomInChatCommand { get; }
     public ICommand DeleteRoomCommand { get; }
 
-    public ICommand ToggleServerCommand { get; }
-    public ICommand ApplyServerConfigCommand { get; }
-    public ICommand CleanupPendingQueueCommand { get; }
-    public ICommand KickClientCommand { get; }
-    public ICommand RefreshServerConsoleCommand { get; }
-    public ICommand CopyServerLogCommand { get; }
-
-    public string ServerConsoleText
-    {
-        get => _serverConsoleText;
-        private set => SetProperty(ref _serverConsoleText, value);
-    }
-
-    public string ServerLogSourceBadge
-    {
-        get => _serverLogSourceBadge;
-        private set => SetProperty(ref _serverLogSourceBadge, value);
-    }
-
-    public bool IsServerLogLive
-    {
-        get => _isServerLogLive;
-        private set => SetProperty(ref _isServerLogLive, value);
-    }
-
-    public bool AutoRefreshServerLog
-    {
-        get => _autoRefreshServerLog;
-        set
-        {
-            if (SetProperty(ref _autoRefreshServerLog, value))
-            {
-                if (value && ActiveTab == AdminSubTab.ServerMonitoring)
-                {
-                    _serverLogTimer.Start();
-                }
-                else
-                {
-                    _serverLogTimer.Stop();
-                }
-            }
-        }
-    }
-
     public AdminSubTab ActiveTab
     {
         get => _activeTab;
-        set
-        {
-            if (SetProperty(ref _activeTab, value))
-            {
-                if (value == AdminSubTab.ServerMonitoring)
-                {
-                    _ = RefreshServerConsoleAsync();
-                    if (AutoRefreshServerLog)
-                    {
-                        _serverLogTimer.Start();
-                    }
-                }
-                else
-                {
-                    _serverLogTimer.Stop();
-                }
-            }
-        }
+        set => SetProperty(ref _activeTab, value);
     }
 
     public string AccountSearchQuery
@@ -331,6 +220,7 @@ public sealed class AdminCenterViewModel : ObservableObject
     }
 
     public int TotalUsersCount { get => _totalUsersCount; set => SetProperty(ref _totalUsersCount, value); }
+
     public int TotalClassesCount
     {
         get => _totalClassesCount;
@@ -342,6 +232,7 @@ public sealed class AdminCenterViewModel : ObservableObject
             }
         }
     }
+
     public int TotalRoomsCount
     {
         get => _totalRoomsCount;
@@ -353,59 +244,14 @@ public sealed class AdminCenterViewModel : ObservableObject
             }
         }
     }
+
+    public int LockedUsersCount
+    {
+        get => _lockedUsersCount;
+        set => SetProperty(ref _lockedUsersCount, value);
+    }
+
     public string ClassesAndRoomsSummary => $"{TotalRoomsCount} phòng chat đang hoạt động";
-    public int OnlineClientsCount { get => _onlineClientsCount; set => SetProperty(ref _onlineClientsCount, value); }
-    public string PacketsTodayText { get => _packetsTodayText; set => SetProperty(ref _packetsTodayText, value); }
-    public string TotalBytesText { get => _totalBytesText; set => SetProperty(ref _totalBytesText, value); }
-    public string BytesBreakdownText { get => _bytesBreakdownText; set => SetProperty(ref _bytesBreakdownText, value); }
-
-    public bool IsServerRunning
-    {
-        get => _isServerRunning;
-        set
-        {
-            if (SetProperty(ref _isServerRunning, value))
-            {
-                OnPropertyChanged(nameof(ServerStatusSummary));
-            }
-        }
-    }
-
-    public string ServerStatusSummary => IsServerRunning ? "Đang lắng nghe kết nối" : "Dịch vụ đã tạm dừng";
-
-    public string ServerListenIp
-    {
-        get => _serverListenIp;
-        set
-        {
-            if (SetProperty(ref _serverListenIp, value))
-            {
-                _isServerConfigDirty = true;
-            }
-        }
-    }
-
-    public string ServerListenPortText
-    {
-        get => _serverListenPortText;
-        set
-        {
-            if (SetProperty(ref _serverListenPortText, value))
-            {
-                _isServerConfigDirty = true;
-                if (int.TryParse(value.Trim(), out var parsed) && parsed is >= 1 and <= 65535)
-                {
-                    ServerListenPort = parsed;
-                }
-            }
-        }
-    }
-
-    public int ServerListenPort { get => _serverListenPort; set => SetProperty(ref _serverListenPort, value); }
-    public string LiveListenIp { get => _liveListenIp; set => SetProperty(ref _liveListenIp, value); }
-    public int LiveListenPort { get => _liveListenPort; set => SetProperty(ref _liveListenPort, value); }
-    public string ServerUptimeText { get => _serverUptimeText; set => SetProperty(ref _serverUptimeText, value); }
-    public int PendingQueueCount { get => _pendingQueueCount; set => SetProperty(ref _pendingQueueCount, value); }
 
     public async Task RefreshAsync()
     {
@@ -426,10 +272,11 @@ public sealed class AdminCenterViewModel : ObservableObject
                     Initials = DemoDataStore.GetInitials(u.FullName),
                     AvatarBgHex = bg,
                     AvatarFgHex = fg,
-                    CanToggleLock = u.UserId != currentUser?.UserId
+                    CanToggleLock = u.UserId != currentUser?.UserId && u.Role != UserRole.System
                 };
             }).ToList();
             TotalUsersCount = _allUsers.Count;
+            LockedUsersCount = _allUsers.Count(u => u.IsLocked);
             ApplyUserFilter();
         }
 
@@ -455,59 +302,6 @@ public sealed class AdminCenterViewModel : ObservableObject
                 ApplyRoomFilter();
             }
         }
-
-        await RefreshTelemetryAsync();
-    }
-
-    private async Task RefreshTelemetryAsync()
-    {
-        var net = ClientServiceHost.Current.Network;
-        var stats = await net.GetServerStatsAsync();
-        IsServerRunning = stats.IsRunning;
-        LiveListenIp = stats.ListenIpAddress;
-        LiveListenPort = stats.Port;
-        if (!_isServerConfigDirty)
-        {
-            _serverListenIp = stats.ListenIpAddress;
-            _serverListenPort = stats.Port;
-            _serverListenPortText = stats.Port.ToString();
-            OnPropertyChanged(nameof(ServerListenIp));
-            OnPropertyChanged(nameof(ServerListenPort));
-            OnPropertyChanged(nameof(ServerListenPortText));
-        }
-
-        PendingQueueCount = stats.PendingQueueCount;
-        OnlineClientsCount = stats.OnlineClientsCount;
-        PacketsTodayText = $"{(stats.TotalPacketsSent + stats.TotalPacketsReceived) / 1000d:0.0}K";
-        TotalBytesText = DemoFileStorageService.FormatBytes(stats.TotalBytesSent + stats.TotalBytesReceived);
-        BytesBreakdownText = $"↑ {DemoFileStorageService.FormatBytes(stats.TotalBytesSent)}  •  ↓ {DemoFileStorageService.FormatBytes(stats.TotalBytesReceived)}";
-        ServerUptimeText = stats.IsRunning && stats.Uptime.TotalMinutes >= 1
-            ? $"{(int)stats.Uptime.TotalDays:00}d {stats.Uptime.Hours:00}h"
-            : "00d 00h";
-
-        ConnectedClients.Clear();
-        foreach (var c in await net.GetConnectedClientsAsync())
-        {
-            ConnectedClients.Add(c);
-        }
-
-        ConnectionLogs.Clear();
-        foreach (var l in await net.GetConnectionLogsAsync(50))
-        {
-            ConnectionLogs.Add(l);
-        }
-
-        await RefreshServerConsoleAsync();
-    }
-
-    private async Task RefreshServerConsoleAsync()
-    {
-        var (isLive, badge, lines) = await ClientServiceHost.Current.DemoNetwork.GetServerConsoleLogsAsync(250);
-        IsServerLogLive = isLive;
-        ServerLogSourceBadge = badge;
-        ServerConsoleText = lines.Count == 0
-            ? "Chưa có dòng log nào từ DauChat.Server."
-            : string.Join(Environment.NewLine, lines);
     }
 
     private void ApplyUserFilter()
@@ -520,7 +314,7 @@ public sealed class AdminCenterViewModel : ObservableObject
             {
                 AccountFilterOption.Students => u.Role == UserRole.SinhVien,
                 AccountFilterOption.Lecturers => u.Role == UserRole.GiangVien,
-                AccountFilterOption.Admins => u.Role == UserRole.Admin,
+                AccountFilterOption.Admins => u.Role is UserRole.Admin or UserRole.System,
                 AccountFilterOption.Locked => u.IsLocked,
                 _ => true
             };
@@ -579,69 +373,17 @@ public sealed class AdminCenterViewModel : ObservableObject
         }
     }
 
-    private async Task ToggleServerAsync()
-    {
-        var net = ClientServiceHost.Current.Network;
-        if (IsServerRunning)
-        {
-            var res = await net.StopServerAsync();
-            _notify(res.Message);
-        }
-        else
-        {
-            if (!TryParseServerEndpoint(out var ip, out var port)) return;
-            var res = await net.StartServerAsync(ip, port);
-            if (res.Success) _isServerConfigDirty = false;
-            _notify(res.Message);
-        }
-        await RefreshTelemetryAsync();
-    }
-
-    private async Task ApplyServerConfigAsync()
-    {
-        if (!TryParseServerEndpoint(out var ip, out var port)) return;
-        var net = ClientServiceHost.Current.Network;
-        if (IsServerRunning)
-        {
-            await net.StopServerAsync();
-        }
-        var res = await net.StartServerAsync(ip, port);
-        if (res.Success)
-        {
-            _isServerConfigDirty = false;
-            _notify($"Đã áp dụng cấu hình Socket Server tại {ip}:{port}.");
-        }
-        else
-        {
-            _notify(res.Message);
-        }
-        await RefreshTelemetryAsync();
-    }
-
-    private bool TryParseServerEndpoint(out string ip, out int port)
-    {
-        ip = string.IsNullOrWhiteSpace(ServerListenIp) ? "127.0.0.1" : ServerListenIp.Trim();
-        if (!int.TryParse(ServerListenPortText.Trim(), out port) || port is < 1 or > 65535)
-        {
-            _notify("Cổng TCP Server phải nằm trong khoảng 1 – 65535.");
-            return false;
-        }
-        return true;
-    }
-
-    private async Task CleanupPendingQueueAsync()
-    {
-        var count = await ClientServiceHost.Current.Network.CleanupExpiredPendingPacketsAsync();
-        _notify($"Đã dọn {count} gói tin chờ trong PendingQueue.");
-        await RefreshTelemetryAsync();
-    }
-
     private async Task ToggleLockAccountAsync(object? param)
     {
         if (param is not AccountItemModel account) return;
         if (account.UserId == ClientServiceHost.Current.AuthRoom.CurrentUser?.UserId)
         {
             _notify("Không thể tự khóa tài khoản Quản trị đang đăng nhập.");
+            return;
+        }
+        if (account.IsSysAdmin)
+        {
+            _notify("Không thể khóa tài khoản SysAdmin (Vận hành Server).");
             return;
         }
 
@@ -670,6 +412,11 @@ public sealed class AdminCenterViewModel : ObservableObject
         if (account.UserId == ClientServiceHost.Current.AuthRoom.CurrentUser?.UserId)
         {
             _notify("Không thể thay đổi vai trò của chính tài khoản Quản trị đang đăng nhập.");
+            return;
+        }
+        if (account.IsSysAdmin)
+        {
+            _notify("Vai trò SysAdmin được bảo vệ ở tầng hạ tầng Server, không thể đổi tại Admin Nghiệp vụ.");
             return;
         }
 
@@ -721,19 +468,5 @@ public sealed class AdminCenterViewModel : ObservableObject
         var res = await ClientServiceHost.Current.AuthRoom.DeleteRoomAsync(room.RoomId);
         _notify(res.Message);
         await RefreshAsync();
-    }
-
-    private async Task KickClientAsync(object? param)
-    {
-        if (param is not ClientConnectionDto client) return;
-        if (client.UserId == ClientServiceHost.Current.AuthRoom.CurrentUser?.UserId)
-        {
-            _notify("Không thể tự ngắt phiên của chính Quản trị viên đang thao tác.");
-            return;
-        }
-
-        var res = await ClientServiceHost.Current.Network.KickUserAsync(client.UserId, "Quản trị viên ngắt phiên từ Dashboard");
-        _notify(res.Message);
-        await RefreshTelemetryAsync();
     }
 }

@@ -379,6 +379,7 @@ public sealed class LecturerClassesViewModel : ObservableObject
                 var u = members[i];
                 var roleLabel = u.Role switch
                 {
+                    UserRole.System => "SysAdmin",
                     UserRole.GiangVien => "Giảng viên",
                     UserRole.Admin => "Quản trị viên",
                     _ => "Sinh viên"

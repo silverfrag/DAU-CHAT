@@ -1461,7 +1461,7 @@ public sealed class ChatWorkspaceViewModel : ObservableObject
                 AvatarBgHex = bg,
                 AvatarFgHex = fg,
                 SenderRoleLabel = sender?.Role == UserRole.GiangVien ? "GIẢNG VIÊN"
-                    : (sender?.Role == UserRole.Admin ? "QUẢN TRỊ" : string.Empty),
+                    : (sender?.Role == UserRole.Admin ? "QUẢN TRỊ" : (sender?.Role == UserRole.System ? "SYSADMIN" : string.Empty)),
                 IsOwnMessage = isOwn,
                 CanSendFromClient = CanSendMessages,
                 IsRecalled = true,
@@ -1505,7 +1505,7 @@ public sealed class ChatWorkspaceViewModel : ObservableObject
             AvatarBgHex = bg,
             AvatarFgHex = fg,
             SenderRoleLabel = sender?.Role == UserRole.GiangVien ? "GIẢNG VIÊN"
-                : (sender?.Role == UserRole.Admin ? "QUẢN TRỊ" : string.Empty),
+                : (sender?.Role == UserRole.Admin ? "QUẢN TRỊ" : (sender?.Role == UserRole.System ? "SYSADMIN" : string.Empty)),
             IsOwnMessage = isOwn,
             CanSendFromClient = CanSendMessages,
             IsRecalled = false,
@@ -1605,6 +1605,7 @@ public sealed class ChatWorkspaceViewModel : ObservableObject
 
     private static string FormatRole(UserRole role) => role switch
     {
+        UserRole.System => "Vận hành Server (SysAdmin)",
         UserRole.Admin => "Quản trị viên",
         UserRole.GiangVien => "Giảng viên",
         _ => "Sinh viên"

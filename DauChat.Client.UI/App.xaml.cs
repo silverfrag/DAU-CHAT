@@ -82,7 +82,8 @@ public partial class App : Application
             {
                 var roleLabel = user.Role switch
                 {
-                    UserRole.Admin => "Quản trị viên",
+                    UserRole.System => "Vận hành Server (SysAdmin)",
+                    UserRole.Admin => "Quản trị Nghiệp vụ (Admin)",
                     UserRole.GiangVien => "Giảng viên",
                     _ => "Sinh viên"
                 };

@@ -60,9 +60,24 @@ public sealed class HybridRelayHub
         public string? StateJson { get; set; }
         public List<string>? AvailableSha256s { get; set; }
         public string[]? Lines { get; set; }
+        public List<ServerLogEntryDto>? LogEntries { get; set; }
         public string? LogFilePath { get; set; }
         public DateTime ServerTimeUtc { get; set; }
         public HubStatsDto? Stats { get; set; }
+    }
+
+    public sealed class ServerLogEntryDto
+    {
+        public long Seq { get; set; }
+        public DateTime TimestampUtc { get; set; }
+        public string TimeText { get; set; } = string.Empty;
+        public string Severity { get; set; } = "INFO";       // INFO | WARN | ERROR
+        public string Stream { get; set; } = "SystemGc";       // SecurityAudit | RelayHybrid | HealthTelemetry | SystemGc
+        public string Category { get; set; } = string.Empty;
+        public string Actor { get; set; } = "SERVER";
+        public string IpEndPoint { get; set; } = "local";
+        public string Message { get; set; } = string.Empty;
+        public string RawLine { get; set; } = string.Empty;
     }
 
     public sealed class HubStatsDto
@@ -178,6 +193,7 @@ public sealed class HybridRelayHub
     private readonly long _maxPerUserHotCacheQuotaBytes;
     private readonly long _maxSingleFileHotCacheBytes;
     private readonly Func<int, string[]> _getConsoleLogs;
+    private readonly Func<int, List<ServerLogEntryDto>>? _getStructuredLogs;
     private readonly string _consoleLogFilePath;
     private readonly Action<string, string> _writeServerLog;
 
@@ -198,9 +214,11 @@ public sealed class HybridRelayHub
         TimeSpan? hotCacheTtl = null,
         long maxHotCacheQuotaBytes = DefaultHotCacheQuotaBytes,
         long maxPerUserHotCacheQuotaBytes = DefaultPerUserHotCacheQuotaBytes,
-        long maxSingleFileHotCacheBytes = DefaultMaxSingleFileHotCacheBytes)
+        long maxSingleFileHotCacheBytes = DefaultMaxSingleFileHotCacheBytes,
+        Func<int, List<ServerLogEntryDto>>? getStructuredLogs = null)
     {
         _getConsoleLogs = getConsoleLogs;
+        _getStructuredLogs = getStructuredLogs;
         _consoleLogFilePath = consoleLogFilePath;
         _writeServerLog = writeServerLog;
         _hotCacheTtl = hotCacheTtl ?? DefaultHotCacheTtl;
@@ -343,15 +361,16 @@ public sealed class HybridRelayHub
 
     private async Task HandleGetConsoleLogsAsync(ConnectedPeer peer, FrameHeader header, CancellationToken ct)
     {
-        int maxLines = header.MaxLines > 0 ? Math.Min(header.MaxLines, 400) : 250;
+        int maxLines = header.MaxLines > 0 ? Math.Min(header.MaxLines, 800) : 400;
         var resp = new FrameHeader
         {
             Op = "CONSOLE_LOGS_RESP",
             ReqId = header.ReqId,
-            Lines = _getConsoleLogs(maxLines),
+            Lines = _getConsoleLogs(Math.Min(maxLines, 250)),
+            LogEntries = _getStructuredLogs?.Invoke(maxLines),
             LogFilePath = _consoleLogFilePath,
             ServerTimeUtc = DateTime.UtcNow,
-            Stats = BuildHubStats()
+            Stats = BuildHubStats(header.UserId ?? peer.UserId)
         };
         await SendFrameAsync(peer, resp, Array.Empty<byte>(), ct);
     }
@@ -461,10 +480,13 @@ public sealed class HybridRelayHub
         string mergedJson;
         int addedMsgs;
         int addedFiles;
+        bool metaUpdated;
 
         lock (_syncLock)
         {
+            var prevMeta = _syncState.MetadataUpdatedUtc;
             (addedMsgs, addedFiles) = MergeSyncStateLocked(incoming);
+            metaUpdated = _syncState.MetadataUpdatedUtc > prevMeta;
             newRevision = _syncState.Revision;
             mergedJson = JsonSerializer.Serialize(_syncState, JsonOpts);
             SaveSyncStateToDiskLocked();
@@ -475,6 +497,12 @@ public sealed class HybridRelayHub
             _writeServerLog(
                 "ZALO_SYNC",
                 $"Merge từ {peer.UserId ?? "client"}@{peer.MachineName}: +{addedMsgs} tin nhắn, +{addedFiles} tệp (rev={newRevision})");
+        }
+        if (metaUpdated)
+        {
+            _writeServerLog(
+                "AUDIT_METADATA_SYNC",
+                $"Cập nhật Tài khoản/Lớp/Phòng từ {peer.UserId ?? "client"}@{peer.MachineName} ({incoming.Accounts.Count} users, {incoming.Classes.Count} lớp, {incoming.Rooms.Count} phòng, rev={newRevision})");
         }
 
         await SendFrameAsync(peer, new FrameHeader

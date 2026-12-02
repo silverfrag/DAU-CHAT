@@ -11,15 +11,90 @@ public enum NavSection
     Classes,
     Files,
     Storage,
-    Admin
+    Admin,
+    ServerOps
 }
 
 public enum AdminSubTab
 {
     OverviewAndUsers,
     Classes,
-    Rooms,
-    ServerMonitoring
+    Rooms
+}
+
+public enum ServerOpsSubTab
+{
+    ControlAndSessions,
+    LogCenter
+}
+
+public enum LogStreamFilter
+{
+    All,
+    SecurityAudit,
+    RelayHybrid,
+    HealthTelemetry,
+    SystemGc
+}
+
+public enum LogSeverityFilter
+{
+    All,
+    WarnAndError,
+    ErrorOnly
+}
+
+public sealed class ServerLogItemModel
+{
+    public long Seq { get; init; }
+    public string TimeText { get; init; } = string.Empty;
+    public string Severity { get; init; } = "INFO";
+    public string Stream { get; init; } = "SystemGc";
+    public string StreamDisplay => Stream switch
+    {
+        "SecurityAudit" => "Security & SQL",
+        "RelayHybrid" => "Relay & Hybrid",
+        "HealthTelemetry" => "Health & Heartbeat",
+        _ => "System & GC"
+    };
+    public string Category { get; init; } = string.Empty;
+    public string Actor { get; init; } = "SERVER";
+    public string IpEndPoint { get; init; } = "local";
+    public string Message { get; init; } = string.Empty;
+    public string RawLine { get; init; } = string.Empty;
+
+    public string SeverityBgHex => Severity switch
+    {
+        "ERROR" => "#FEF2F2",
+        "WARN" => "#FFFBEB",
+        _ => "#EFF6FF"
+    };
+    public string SeverityFgHex => Severity switch
+    {
+        "ERROR" => "#DC2626",
+        "WARN" => "#D97706",
+        _ => "#1D4ED8"
+    };
+    public string StreamBgHex => Stream switch
+    {
+        "SecurityAudit" => "#FEF2F2",
+        "RelayHybrid" => "#ECFDF5",
+        "HealthTelemetry" => "#EFF6FF",
+        _ => "#F1F5F9"
+    };
+    public string StreamFgHex => Stream switch
+    {
+        "SecurityAudit" => "#B91C1C",
+        "RelayHybrid" => "#047857",
+        "HealthTelemetry" => "#1D4ED8",
+        _ => "#334155"
+    };
+    public string RowBgHex => Severity switch
+    {
+        "ERROR" => "#FFF5F5",
+        "WARN" => "#FFFDF2",
+        _ => "#FFFFFF"
+    };
 }
 
 public enum AccountFilterOption
@@ -231,12 +306,14 @@ public sealed class RoomMemberItemModel
     public bool IsOnline => Presence != PresenceStatus.Offline;
     public string RoleBadgeBgHex => Role switch
     {
+        UserRole.System => "#EEF2FF",
         UserRole.Admin => "#FEF2F2",
         UserRole.GiangVien => "#EFF6FF",
         _ => "#F1F5F9"
     };
     public string RoleBadgeFgHex => Role switch
     {
+        UserRole.System => "#4338CA",
         UserRole.Admin => "#C41313",
         UserRole.GiangVien => "#1D4ED8",
         _ => "#475569"
@@ -280,18 +357,21 @@ public sealed class AccountItemModel
     public bool IsActive => RawUser.Status == AccountStatus.Active;
     public bool IsLocked => RawUser.Status == AccountStatus.Locked;
     public bool IsAdmin => RawUser.Role == UserRole.Admin;
+    public bool IsSysAdmin => RawUser.Role == UserRole.System;
     public bool CanToggleLock { get; init; } = true;
     public string Initials { get; init; } = string.Empty;
     public string AvatarBgHex { get; init; } = "#F1F5F9";
     public string AvatarFgHex { get; init; } = "#334155";
     public string RoleBadgeBgHex => RawUser.Role switch
     {
+        UserRole.System => "#EEF2FF",
         UserRole.Admin => "#FEF2F2",
         UserRole.GiangVien => "#EFF6FF",
         _ => "#F1F5F9"
     };
     public string RoleBadgeFgHex => RawUser.Role switch
     {
+        UserRole.System => "#4338CA",
         UserRole.Admin => "#C41313",
         UserRole.GiangVien => "#1D4ED8",
         _ => "#475569"

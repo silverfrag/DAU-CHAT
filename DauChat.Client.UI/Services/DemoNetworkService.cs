@@ -506,6 +506,148 @@ internal sealed class DemoNetworkService : INetworkService
         }
     }
 
+    public async Task<(bool IsLiveTcp, string SourceLabel, IReadOnlyList<LanHybridClient.ServerLogEntryDto> Entries, LanHybridClient.HubStatsDto? Stats)> GetStructuredServerLogsAsync(int maxEntries = 400)
+    {
+        string host;
+        int port;
+        lock (_store.SyncRoot)
+        {
+            host = _store.ConnectedHost;
+            port = _store.ConnectedPort;
+        }
+
+        var adminLogPort = port + 1;
+        var (ok, entries, lines, stats) = await HybridClient.GetStructuredConsoleLogsAsync(host, adminLogPort, maxEntries);
+        if (ok)
+        {
+            var peerNote = stats is not null ? $" • {stats.ConnectedPeersCount} thiết bị • Hot-Cache {stats.HotCacheFilesCount} tệp" : string.Empty;
+            if (entries.Count == 0 && lines.Length > 0)
+            {
+                entries = lines.Select((line, idx) => ParseFallbackLogLine(line, idx + 1)).ToList();
+            }
+            return (true, $"LIVE TCP • {host}:{adminLogPort}{peerNote}", entries, stats);
+        }
+
+        var localLogPath = FindLocalServerLogFile();
+        if (localLogPath is not null)
+        {
+            try
+            {
+                using var fs = new FileStream(localLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                var all = new List<string>();
+                while (await sr.ReadLineAsync() is { } line)
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        all.Add(line);
+                    }
+                }
+                var tail = all.Count <= maxEntries ? all : all.Skip(all.Count - maxEntries).ToList();
+                var parsed = tail.Select((l, i) => ParseFallbackLogLine(l, i + 1)).ToList();
+                return (false, $"LOCAL FILE • {Path.GetFileName(localLogPath)}", parsed, null);
+            }
+            catch
+            {
+                // Bỏ qua lỗi đọc tệp
+            }
+        }
+
+        var nowText = DateTime.Now.ToString("HH:mm:ss.fff");
+        return (false, $"OFFLINE • {host}:{port}", new List<LanHybridClient.ServerLogEntryDto>
+        {
+            new()
+            {
+                Seq = 1,
+                TimestampUtc = DateTime.UtcNow,
+                TimeText = nowText,
+                Severity = "WARN",
+                Stream = "SystemGc",
+                Category = "OFFLINE",
+                Actor = "SERVER",
+                IpEndPoint = $"{host}:{port}",
+                Message = $"Chưa kết nối được tới DauChat.Server tại {host}:{port} / {adminLogPort}.",
+                RawLine = $"[{nowText}] [WARN ] [SystemGc       ] [OFFLINE           ] Chưa kết nối được tới DauChat.Server tại {host}:{port}."
+            },
+            new()
+            {
+                Seq = 2,
+                TimestampUtc = DateTime.UtcNow,
+                TimeText = nowText,
+                Severity = "INFO",
+                Stream = "SystemGc",
+                Category = "HINT",
+                Actor = "SYSADMIN",
+                IpEndPoint = "local",
+                Message = "Hãy chạy DauChat.Server.exe hoặc kiểm tra đúng IPv4 LAN Server để xem nhật ký 4 phân luồng trực tiếp.",
+                RawLine = $"[{nowText}] [INFO ] [SystemGc       ] [HINT              ] Hãy chạy DauChat.Server.exe hoặc kiểm tra đúng IPv4 LAN Server."
+            }
+        }, null);
+    }
+
+    private static LanHybridClient.ServerLogEntryDto ParseFallbackLogLine(string line, long seq)
+    {
+        // Định dạng mới: [HH:mm:ss.fff] [SEVERITY] [STREAM] [CATEGORY] message
+        // Định dạng cũ: [HH:mm:ss.fff] [CATEGORY] message
+        var parts = new List<string>(4);
+        int cursor = 0;
+        for (int i = 0; i < 4 && cursor < line.Length; i++)
+        {
+            while (cursor < line.Length && line[cursor] == ' ') cursor++;
+            if (cursor >= line.Length || line[cursor] != '[') break;
+            var closeIdx = line.IndexOf(']', cursor + 1);
+            if (closeIdx < 0) break;
+            parts.Add(line[(cursor + 1)..closeIdx].Trim());
+            cursor = closeIdx + 1;
+        }
+
+        var message = cursor < line.Length ? line[cursor..].Trim() : line;
+        if (parts.Count >= 4)
+        {
+            return new LanHybridClient.ServerLogEntryDto
+            {
+                Seq = seq,
+                TimestampUtc = DateTime.UtcNow,
+                TimeText = parts[0],
+                Severity = parts[1],
+                Stream = parts[2],
+                Category = parts[3],
+                Actor = "SERVER",
+                IpEndPoint = "local",
+                Message = message,
+                RawLine = line
+            };
+        }
+
+        var timeText = parts.Count >= 1 ? parts[0] : DateTime.Now.ToString("HH:mm:ss.fff");
+        var cat = parts.Count >= 2 ? parts[1] : "SYSTEM";
+        var upperCat = cat.ToUpperInvariant();
+        var stream = upperCat.StartsWith("SQLITE_", StringComparison.Ordinal) || upperCat.StartsWith("AUDIT", StringComparison.Ordinal) || upperCat.StartsWith("PKT:LOGIN", StringComparison.Ordinal)
+            ? "SecurityAudit"
+            : upperCat.StartsWith("HYBRID_T", StringComparison.Ordinal) || upperCat is "HYBRID_HOTCACHE" or "HYBRID_MISS" or "ZALO_SYNC" or "FILE_SEND"
+                ? "RelayHybrid"
+                : upperCat is "SERVER_STATS" or "PRESENCE" or "HUB_PEER_ON" or "HUB_PEER_OFF" or "CONNECT" or "DISCONNECT" or "HEARTBEAT"
+                    ? "HealthTelemetry"
+                    : "SystemGc";
+        var severity = upperCat.Contains("ERR", StringComparison.Ordinal) ? "ERROR"
+            : upperCat.Contains("WARN", StringComparison.Ordinal) || upperCat is "SQLITE_DENIED" or "HYBRID_MISS" or "HOTCACHE_SKIP" ? "WARN"
+            : "INFO";
+
+        return new LanHybridClient.ServerLogEntryDto
+        {
+            Seq = seq,
+            TimestampUtc = DateTime.UtcNow,
+            TimeText = timeText,
+            Severity = severity,
+            Stream = stream,
+            Category = cat,
+            Actor = "SERVER",
+            IpEndPoint = "local",
+            Message = message,
+            RawLine = line
+        };
+    }
+
     public async Task<(bool IsLiveTcp, string SourceLabel, IReadOnlyList<string> Lines)> GetServerConsoleLogsAsync(int maxLines = 250)
     {
         string host;

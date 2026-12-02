@@ -80,14 +80,14 @@ public sealed class MetadataStore : IDisposable
         }
     }
 
-    public void SeedAdmin(string username, string password, string fullName, string email)
+    public void SeedAdmin(string username, string password, string fullName, string email, int role = 1)
     {
         lock (_sync)
         {
             using var command = _connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO Users(UserId, Username, PasswordHash, FullName, Email, Role, Status, CreatedAtUtc)
-                SELECT $id, $username, $hash, $fullName, $email, 1, 1, $created
+                SELECT $id, $username, $hash, $fullName, $email, $role, 1, $created
                 WHERE NOT EXISTS (SELECT 1 FROM Users WHERE Username = $username);
                 """;
             command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
@@ -95,6 +95,7 @@ public sealed class MetadataStore : IDisposable
             command.Parameters.AddWithValue("$hash", HashPassword(password));
             command.Parameters.AddWithValue("$fullName", fullName);
             command.Parameters.AddWithValue("$email", email);
+            command.Parameters.AddWithValue("$role", role);
             command.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("O"));
             command.ExecuteNonQuery();
         }

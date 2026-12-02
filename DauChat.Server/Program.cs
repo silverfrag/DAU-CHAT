@@ -14,24 +14,255 @@ Console.InputEncoding = Encoding.UTF8;
 
 var logDirectory = Path.Combine(AppContext.BaseDirectory, "Data", "Logs");
 Directory.CreateDirectory(logDirectory);
-var logFilePath = Path.Combine(logDirectory, $"server-{DateTime.Now:yyyy-MM-dd}.log");
+var logDate = DateTime.Now.ToString("yyyy-MM-dd");
+var logFilePath = Path.Combine(logDirectory, $"server-{logDate}.log");
+var auditLogFilePath = Path.Combine(logDirectory, $"security-audit-{logDate}.log");
+var errorLogFilePath = Path.Combine(logDirectory, $"server-errors-{logDate}.log");
+
 var logLock = new object();
 var consoleLogBuffer = new Queue<string>(320);
 const int maxConsoleBufferLines = 300;
-using var logWriter = new StreamWriter(
-    new FileStream(logFilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite),
+const int maxPerStreamEntries = 250;
+long structuredLogSeq = 0;
+
+var streamBuffers = new Dictionary<string, Queue<HybridRelayHub.ServerLogEntryDto>>(StringComparer.OrdinalIgnoreCase)
+{
+    ["SecurityAudit"] = new Queue<HybridRelayHub.ServerLogEntryDto>(maxPerStreamEntries + 8),
+    ["RelayHybrid"] = new Queue<HybridRelayHub.ServerLogEntryDto>(maxPerStreamEntries + 8),
+    ["HealthTelemetry"] = new Queue<HybridRelayHub.ServerLogEntryDto>(maxPerStreamEntries + 8),
+    ["SystemGc"] = new Queue<HybridRelayHub.ServerLogEntryDto>(maxPerStreamEntries + 8)
+};
+
+StreamWriter OpenDailyWriter(string path) => new(
+    new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite),
     new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
 {
     AutoFlush = true
 };
 
+using var logWriter = OpenDailyWriter(logFilePath);
+using var auditLogWriter = OpenDailyWriter(auditLogFilePath);
+using var errorLogWriter = OpenDailyWriter(errorLogFilePath);
+
+static string ExtractFieldValue(string message, params string[] prefixes)
+{
+    foreach (var prefix in prefixes)
+    {
+        var idx = message.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            continue;
+        }
+
+        var start = idx + prefix.Length;
+        var end = message.Length;
+        var sepPipe = message.IndexOf('|', start);
+        var sepSpace = message.IndexOf(' ', start);
+        var sepParen = message.IndexOf(" (", start, StringComparison.Ordinal);
+
+        if (sepPipe >= 0) end = Math.Min(end, sepPipe);
+        if (sepSpace >= 0) end = Math.Min(end, sepSpace);
+        if (sepParen >= 0) end = Math.Min(end, sepParen);
+
+        var val = message[start..end].Trim().TrimEnd(',', ';');
+        if (!string.IsNullOrWhiteSpace(val))
+        {
+            return val;
+        }
+    }
+
+    return string.Empty;
+}
+
+static (string Stream, string Severity, string Actor, string IpEndPoint) ClassifyLog(string category, string message)
+{
+    var cat = string.IsNullOrWhiteSpace(category) ? "SYSTEM" : category.Trim();
+    var upperCat = cat.ToUpperInvariant();
+
+    var actor = ExtractFieldValue(message, "Actor=", "User=", "Sender=", "Username=", "Chủ=", "Người tải=");
+    if (string.IsNullOrWhiteSpace(actor))
+    {
+        actor = "SERVER";
+    }
+
+    var ip = ExtractFieldValue(message, "IP=");
+    if (string.IsNullOrWhiteSpace(ip))
+    {
+        ip = "local";
+    }
+
+    string severity;
+    if (upperCat.Contains("ERR", StringComparison.Ordinal) ||
+        upperCat.Contains("FAIL", StringComparison.Ordinal) ||
+        upperCat.Contains("EXCEPTION", StringComparison.Ordinal) ||
+        upperCat is "PKT:ERRORRESPONSE" or "PKT:FILETRANSFERERROR" ||
+        message.Contains("Exception", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("Không thể mở cổng", StringComparison.OrdinalIgnoreCase))
+    {
+        severity = "ERROR";
+    }
+    else if (upperCat is "SQLITE_DENIED" or "HOTCACHE_SKIP" or "HYBRID_MISS" or "TIMEOUT" or "PKT:FORCEDISCONNECTNOTICE" ||
+             upperCat.Contains("WARN", StringComparison.Ordinal) ||
+             upperCat.Contains("DENIED", StringComparison.Ordinal) ||
+             upperCat.Contains("LOCK", StringComparison.Ordinal) ||
+             message.Contains("REJECTED", StringComparison.OrdinalIgnoreCase) ||
+             message.Contains("hết hạn", StringComparison.OrdinalIgnoreCase) ||
+             message.Contains("vượt ngưỡng", StringComparison.OrdinalIgnoreCase) ||
+             message.Contains("bị khóa", StringComparison.OrdinalIgnoreCase) ||
+             message.Contains("từ chối", StringComparison.OrdinalIgnoreCase) ||
+             message.Contains("chưa khởi động", StringComparison.OrdinalIgnoreCase))
+    {
+        severity = "WARN";
+    }
+    else
+    {
+        severity = "INFO";
+    }
+
+    string stream;
+    if (upperCat is "INIT" or "SOCKET" or "READY" or "HYBRID_HUB" or "HYBRID_HUB_ERR" or "HOTCACHE_GC" or "HOTCACHE_CLEANUP" or "QUEUE_CLEANUP" or "SHUTDOWN" or "CONFIG" ||
+        upperCat.StartsWith("PKT:SERVER", StringComparison.Ordinal))
+    {
+        stream = "SystemGc";
+    }
+    else if (upperCat.StartsWith("SQLITE_", StringComparison.Ordinal) ||
+             upperCat is "AUDIT_METADATA_SYNC" or "LOGIN" or "LOGOUT" ||
+             upperCat.StartsWith("AUTH", StringComparison.Ordinal) ||
+             upperCat.StartsWith("RBAC", StringComparison.Ordinal) ||
+             upperCat.StartsWith("SECURITY", StringComparison.Ordinal) ||
+             upperCat.Contains("KICK", StringComparison.Ordinal) ||
+             upperCat.Contains("LOCK", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:LOGIN", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:LOGOUT", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:CHANGEPASSWORD", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:GETPROFILE", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:UPDATEPROFILE", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:GETUSERS", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:CREATEUSER", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:UPDATEUSER", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:ASSIGNROLE", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:RESETPASSWORD", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:CREATEROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:UPDATEROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:DELETEROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:ADDROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:REMOVEROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:LEAVEROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:GETCLASSES", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:CREATECLASS", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:UPDATECLASS", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:DELETECLASS", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:ADDCLASS", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:REMOVECLASS", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:LINKCLASSROOM", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:JOINBYCLASSCODE", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:REGENERATECLASSCODE", StringComparison.Ordinal) ||
+             upperCat == "PKT:FORCEDISCONNECTNOTICE")
+    {
+        stream = "SecurityAudit";
+    }
+    else if (upperCat.StartsWith("HYBRID_T", StringComparison.Ordinal) ||
+             upperCat is "HYBRID_HOTCACHE" or "HYBRID_MISS" or "HOTCACHE_SKIP" or "ZALO_SYNC" or "FILE_SEND" or "PENDING_RELAY" ||
+             upperCat.StartsWith("PKT:DIRECTMESSAGE", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:GROUPMESSAGE", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:PINANNOUNCEMENT", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:UNPINANNOUNCEMENT", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:FILETRANSFER", StringComparison.Ordinal) ||
+             upperCat.StartsWith("PKT:SYNC", StringComparison.Ordinal) ||
+             upperCat is "PKT:PACKETACK" or "PKT:PENDINGRELAYFLUSH")
+    {
+        stream = "RelayHybrid";
+    }
+    else if (upperCat is "SERVER_STATS" or "PRESENCE" or "HUB_PEER_ON" or "HUB_PEER_OFF" or "CONNECT" or "DISCONNECT" or "TIMEOUT" or "HEARTBEAT" ||
+             upperCat.Contains("HEARTBEAT", StringComparison.Ordinal) ||
+             upperCat.Contains("PRESENCE", StringComparison.Ordinal) ||
+             upperCat.Contains("CONNECT", StringComparison.Ordinal) ||
+             upperCat.Contains("DISCONNECT", StringComparison.Ordinal))
+    {
+        stream = "HealthTelemetry";
+    }
+    else
+    {
+        stream = "SystemGc";
+    }
+
+    return (stream, severity, actor, ip);
+}
+
+int lastCmdOnlineCount = -1;
+
 void WriteServerLog(string category, string message)
 {
-    var line = $"[{DateTime.Now:HH:mm:ss.fff}] [{category,-14}] {message}";
+    var nowLocal = DateTime.Now;
+    var nowUtc = DateTime.UtcNow;
+    var timeText = nowLocal.ToString("HH:mm:ss.fff");
+    var (stream, severity, actor, ip) = ClassifyLog(category, message);
+    var line = $"[{timeText}] [{severity,-5}] [{stream,-15}] [{category,-18}] {message}";
+
     lock (logLock)
     {
-        Console.WriteLine(line);
-        logWriter.WriteLine(line);
+        structuredLogSeq++;
+        var entry = new HybridRelayHub.ServerLogEntryDto
+        {
+            Seq = structuredLogSeq,
+            TimestampUtc = nowUtc,
+            TimeText = timeText,
+            Severity = severity,
+            Stream = stream,
+            Category = category,
+            Actor = actor,
+            IpEndPoint = ip,
+            Message = message,
+            RawLine = line
+        };
+
+        var streamQueue = streamBuffers[stream];
+        streamQueue.Enqueue(entry);
+        while (streamQueue.Count > maxPerStreamEntries)
+        {
+            streamQueue.Dequeue();
+        }
+
+        // Tránh tràn log CMD & file tổng bởi Heartbeat / STATS lặp vô ích
+        var isHeartbeat = category.Equals("Heartbeat", StringComparison.OrdinalIgnoreCase) ||
+                          category.Equals("PKT:Heartbeat", StringComparison.OrdinalIgnoreCase);
+        var isStats = category.Equals("SERVER_STATS", StringComparison.OrdinalIgnoreCase);
+
+        bool writeToConsole = severity != "INFO" || (!isHeartbeat && !isStats);
+        if (isStats)
+        {
+            var onlineStr = ExtractFieldValue(message, "Online=");
+            if (int.TryParse(onlineStr, out var currentOnline) && currentOnline != lastCmdOnlineCount)
+            {
+                lastCmdOnlineCount = currentOnline;
+                writeToConsole = true;
+            }
+        }
+
+        if (writeToConsole)
+        {
+            Console.WriteLine(line);
+        }
+
+        if (!isHeartbeat && !isStats)
+        {
+            logWriter.WriteLine(line);
+        }
+        else if (isStats && writeToConsole)
+        {
+            logWriter.WriteLine(line);
+        }
+
+        if (stream == "SecurityAudit")
+        {
+            auditLogWriter.WriteLine(line);
+        }
+
+        if (severity is "WARN" or "ERROR")
+        {
+            errorLogWriter.WriteLine(line);
+        }
+
         consoleLogBuffer.Enqueue(line);
         while (consoleLogBuffer.Count > maxConsoleBufferLines)
         {
@@ -53,8 +284,32 @@ string[] GetConsoleLogSnapshot(int maxLines)
     }
 }
 
+List<HybridRelayHub.ServerLogEntryDto> GetStructuredLogsSnapshot(int maxEntries)
+{
+    var limit = Math.Clamp(maxEntries <= 0 ? 400 : maxEntries, 20, 800);
+    lock (logLock)
+    {
+        var merged = streamBuffers.Values
+            .SelectMany(q => q)
+            .OrderBy(e => e.Seq)
+            .ToList();
+
+        if (merged.Count <= limit)
+        {
+            return merged;
+        }
+
+        return merged[^limit..];
+    }
+}
+
 static string DescribePacket(NetworkPacket pkt)
 {
+    if (pkt.Type == PacketType.Heartbeat)
+    {
+        return $"Sender={pkt.SenderId} | Keep-alive Heartbeat";
+    }
+
     var target = string.IsNullOrWhiteSpace(pkt.TargetId) ? "SERVER" : pkt.TargetId;
     var detail = string.Empty;
     if (!string.IsNullOrWhiteSpace(pkt.PayloadJson))
@@ -67,17 +322,30 @@ static string DescribePacket(NetworkPacket pkt)
             {
                 if (root.TryGetProperty("action", out var act) && root.TryGetProperty("detail", out var det))
                 {
-                    detail = $" | {act.GetString()}: {det.GetString()}";
+                    var detText = det.GetString() ?? string.Empty;
+                    if (detText.Contains("password", StringComparison.OrdinalIgnoreCase))
+                    {
+                        detText = "[ĐÃ ẨN BẢO MẬT]";
+                    }
+                    detail = $" | {act.GetString()}: {detText}";
                 }
                 else if (root.TryGetProperty("Content", out var cnt))
                 {
                     var text = cnt.GetString() ?? string.Empty;
-                    if (text.Length > 60) text = text[..60] + "...";
-                    detail = $" | Nội dung=\"{text}\"";
+                    // Bảo mật nội dung tin nhắn riêng tư trên log Server (chỉ ghi độ dài)
+                    detail = $" | Nội dung=[ĐÃ ẨN BẢO MẬT, {text.Length} ký tự]";
+                }
+                else if (root.TryGetProperty("FileName", out var fn))
+                {
+                    detail = $" | Tệp=\"{fn.GetString()}\"";
                 }
                 else if (root.TryGetProperty("Username", out var usr))
                 {
                     detail = $" | Username={usr.GetString()}";
+                }
+                else if (root.TryGetProperty("RoomName", out var rm))
+                {
+                    detail = $" | Phòng=\"{rm.GetString()}\"";
                 }
             }
         }
@@ -151,16 +419,19 @@ Console.WriteLine();
 
 var databasePath = Path.Combine(AppContext.BaseDirectory, "Data", "dauchat-metadata.db");
 using var metadataStore = new MetadataStore(databasePath);
-metadataStore.SeedAdmin("admin", "Admin@123", "System Administrator", "admin@dau.edu.vn");
+metadataStore.SeedAdmin("admin", "Admin@123", "Quản trị viên nghiệp vụ (Admin)", "admin@dau.edu.vn", (int)UserRole.Admin);
+metadataStore.SeedAdmin("sysadmin", "123456", "Quản trị Server (SysAdmin)", "sysadmin@dau.edu.vn", (int)UserRole.System);
 
 var networkService = new NetworkService();
-var metadataHandler = new MetadataRequestHandler(databasePath);
+var metadataHandler = new MetadataRequestHandler(
+    databasePath,
+    (cat, actor, msg) => WriteServerLog(cat, $"Actor={actor} | {msg}"));
 networkService.PacketReceived += metadataHandler.HandlePacket;
 
 var vaultHandler = new ServerVaultHandler();
 networkService.PacketReceived += vaultHandler.HandlePacket;
 
-// Đăng ký luồng ghi log liên tục (Console + File) cho mọi thao tác Client
+// Đăng ký luồng ghi log liên tục (Console + File + 4 phân luồng Structured Stream) cho mọi thao tác Client
 networkService.ConnectionLogAdded += (_, log) =>
 {
     var userPart = string.IsNullOrWhiteSpace(log.UserId) ? string.Empty : $"User={log.UserId} | ";
@@ -176,9 +447,13 @@ networkService.PacketReceived += (_, pkt) =>
     WriteServerLog($"PKT:{pkt.Type}", DescribePacket(pkt));
 };
 
-// Kênh Hybrid Sync 2 tầng (Zalo-Style Merge + Peer-Relay + Hot-Cache + Admin CMD Log) trên cổng 9051
+// Kênh Hybrid Sync 2 tầng (Zalo-Style Merge + Peer-Relay + Hot-Cache + SysAdmin Log Center) trên cổng 9051
 var hybridHubPort = ProtocolConstants.DefaultServerPort + 1;
-var hybridHub = new HybridRelayHub(GetConsoleLogSnapshot, logFilePath, WriteServerLog);
+var hybridHub = new HybridRelayHub(
+    GetConsoleLogSnapshot,
+    logFilePath,
+    WriteServerLog,
+    getStructuredLogs: GetStructuredLogsSnapshot);
 _ = Task.Run(async () =>
 {
     try
@@ -207,7 +482,7 @@ networkService.ServerStatsUpdated += (_, stats) =>
         || stats.TotalPacketsSent != lastLoggedSent
         || stats.TotalPacketsReceived != lastLoggedRecv;
 
-    if (changed || statsTick % 3 == 0)
+    if (changed || statsTick % 6 == 0)
     {
         lastLoggedOnline = stats.OnlineClientsCount;
         lastLoggedSent = stats.TotalPacketsSent;
@@ -220,7 +495,7 @@ networkService.ServerStatsUpdated += (_, stats) =>
 
 IAuthRoomService authRoomService = new AuthRoomService(networkService);
 
-WriteServerLog("INIT", "Metadata SQLite đã sẵn sàng (admin / Admin@123).");
+WriteServerLog("INIT", $"Metadata SQLite sẵn sàng (admin/Admin@123 & sysadmin/123456). Logs: {logFilePath} | {auditLogFilePath} | {errorLogFilePath}");
 try
 {
     var serverResult = await networkService.StartServerAsync(listenHost, ProtocolConstants.DefaultServerPort);

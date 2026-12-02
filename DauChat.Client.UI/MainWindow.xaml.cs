@@ -65,6 +65,7 @@ public partial class MainWindow : Window
 
     private static int GetSectionOrder(NavSection section) => section switch
     {
+        NavSection.ServerOps => -1,
         NavSection.Admin => 0,
         NavSection.Messages => 1,
         NavSection.Rooms => 2,
@@ -82,6 +83,7 @@ public partial class MainWindow : Window
 
     private RadioButton? GetNavButton(NavSection section) => section switch
     {
+        NavSection.ServerOps => NavServerBtn,
         NavSection.Admin => NavAdminBtn,
         NavSection.Messages => NavMessagesBtn,
         NavSection.Rooms => NavRoomsBtn,
@@ -93,6 +95,7 @@ public partial class MainWindow : Window
 
     private FrameworkElement GetModuleView(NavSection section) => section switch
     {
+        NavSection.ServerOps => ServerOpsModuleView,
         NavSection.Admin => AdminModuleView,
         NavSection.Classes => ClassesModuleView,
         NavSection.Files => FilesModuleView,

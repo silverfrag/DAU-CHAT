@@ -18,18 +18,18 @@
 
 ---
 
-## 2. DANH SÁCH TÀI KHOẢN DEMO & PHÂN VAI TRÊN 3–4 LAPTOP
+## 2. DANH SÁCH TÀI KHOẢN DEMO & PHÂN VAI 4 VAI TRÒ (TÁCH RIÊNG SYSADMIN & ADMIN)
 
-Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **`123456`** (riêng tài khoản quản trị seed trên SQLite Server là `admin` / `Admin@123`, còn tài khoản đăng nhập UI mặc định là bảng dưới):
+Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **`123456`** (riêng SQLite Server cũng khởi tạo song song `admin` / `Admin@123` và `sysadmin` / `123456`):
 
-| Thiết bị | Vai trò | Tài khoản / Mật khẩu | Vai trò trong kịch bản Demo |
+| Thiết bị | Vai trò RBAC | Tài khoản / Mật khẩu | Vai trò trong kịch bản Demo |
 | :--- | :--- | :--- | :--- |
-| **Laptop 1** *(Máy chủ)* | **SERVER + ADMIN / GIÁM SÁT** | Chạy `DauChat.Server.exe`<br>UI: `admin` / `123456` | Chạy Socket Server (`9050`) & Hybrid Hub (`9051`). Mở UI Admin → **Quản trị hệ thống → Giám sát Server** xem luồng **`Console Server (Live CMD)`** trực tiếp. |
+| **Laptop 1** *(Máy chủ)* | **SERVER + SYSADMIN + ADMIN** | Chạy `DauChat.Server.exe`<br>**SysAdmin:** `sysadmin` / `123456`<br>**Admin Nghiệp vụ:** `admin` / `123456` | • **`sysadmin`** (`UserRole.System`): Chỉ thấy mục **Server** ở thanh trái — điều khiển TCP `9050`/`9051` và giám sát **Trung tâm Log 4 phân luồng** (`Security & SQL`, `Relay & Hybrid`, `Health & Heartbeat`, `System & GC`) với 2 chế độ **Bảng có cấu trúc** & **Chia 4 khung Live Tail (2×2)**.<br>• **`admin`** (`UserRole.Admin`): Chuyên trách quản lý **Tài khoản, Lớp học, Phòng chat** — hoàn toàn sạch sẽ, tách khỏi thông số kỹ thuật Server. |
 | **Laptop 2** | **GIẢNG VIÊN** | `gv_demo01` / `123456`<br>*(ThS. Nguyễn Văn Minh)* | Ghim thông báo lớp `23CT1`, nhắn tin phòng & 1-1, kéo thả gửi tài liệu / bản vẽ CAD cho lớp. Làm nguồn phát **Tầng 1 (Peer-Relay)** khi còn Online. |
 | **Laptop 3** | **SINH VIÊN 1 (Thiết bị A)** | `2351220198` / `123456`<br>*(Bùi Trần Nhật Hưng)* | Thành viên lớp `23CT1` (`room_ltm`). Nhận tin nhắn real-time, bấm **Mở file** để chứng minh tải qua **Tầng 1 Peer-Relay**, nhắn phản hồi. |
 | **Laptop 4** *(hoặc tái sử dụng Lap 3)* | **SINH VIÊN 2 → ĐA THIẾT BỊ** | Ban đầu: `2351220205` / `123456` *(Lê Thị Thu Hà, chưa gán lớp)*<br>Sau đó: đăng nhập `2351220198` | Ban đầu nhập mã tham gia lớp **`23CT1-LTM5`** để gia nhập lớp `23CT1`. Sau đó đăng nhập cùng tài khoản **`2351220198`** để demo **Zalo-Style Đa thiết bị (Auto-Merge & Tầng 2 Hot-Cache)**. |
 
-*(Nếu chỉ có 3 laptop: Laptop 1 vừa chạy `DauChat.Server.exe` + mở UI `admin` hoặc `gv_demo01`, Laptop 2 chạy `gv_demo01` / `2351220198`, Laptop 3 chạy `2351220205` rồi chuyển sang `2351220198`.)*
+*(Nếu dùng `Run_DAU_Chat_Demo.bat` chọn mục **2**, máy 1 có thể bật ngay **Server + 4 cửa sổ đại diện 4 vai trò** `sysadmin`, `admin`, `gv_demo01`, `2351220198` để trình bày phân quyền RBAC trực diện.)*
 
 ---
 
@@ -49,12 +49,15 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
 3. **Khởi chạy `DauChat.Server.exe`:**
    - Chạy bản đóng gói độc lập: `publish\DAU-Chat-Server-win-x64\DauChat.Server.exe` (không cần cài .NET 10) **hoặc** chạy `Run_DAU_Chat_Demo.bat` nếu clone repo.
    - Trên màn hình console UTF-8 sẽ hiện ngay dòng **`IPv4 LAN thật : 192.168.x.x (Wi-Fi)`** cùng các trạng thái:
-     - `[INIT          ] Metadata SQLite đã sẵn sàng (admin / Admin@123).`
-     - `[HYBRID_HUB    ] Kênh Hybrid Sync (Multi-Device + Peer-Relay + Hot-Cache TTL 7 ngày | 100.0 MB/tệp | 300.0 MB/user | 2.00 GB Server) đang mở tại cổng 9051.`
-     - `[SOCKET        ] Socket Server đang lắng nghe tại 0.0.0.0:9050 (LAN + Localhost).`
-     - `[READY         ] TV3 Metadata + TV5 Vault Handler đã đăng ký. Đang chờ kết nối từ Client...`
-   - Nhật ký hoạt động được lưu liên tục theo ngày trong thư mục con `Data\Logs\server-YYYY-MM-DD.log` ngay cạnh file `DauChat.Server.exe`.
-   - *(Lưu ý: Không cần chỉnh sửa IP/Cổng trong tab Giám sát Server của Admin UI — Server `0.0.0.0:9050` & `9051` đã tự mở cho toàn mạng LAN.)*
+     - `[INIT]` Metadata SQLite sẵn sàng (`admin/Admin@123` & `sysadmin/123456`).
+     - `[HYBRID_HUB]` Kênh Hybrid Sync (`9051` — TTL 7 ngày, 100 MB/tệp, 300 MB/user, 2 GB Server).
+     - `[SOCKET]` Socket Server đang lắng nghe tại `0.0.0.0:9050` (LAN + Localhost).
+     - `[READY]` TV3 Metadata + TV5 Vault Handler đã đăng ký.
+   - Nhật ký chuẩn hóa được tách riêng 3 tệp theo ngày trong `Data\Logs\` ngay cạnh `DauChat.Server.exe`:
+     - `server-YYYY-MM-DD.log` *(luồng vận hành chính, đã lược bỏ spam Heartbeat/Stats lặp)*
+     - `security-audit-YYYY-MM-DD.log` *(luồng kiểm toán Auth, RBAC, CRUD & truy vấn SQLite)*
+     - `server-errors-YYYY-MM-DD.log` *(riêng các cảnh báo `WARN` & lỗi `ERROR`)*
+   - *(Lưu ý: Không cần chỉnh sửa IP/Cổng trong tab Điều khiển Server của SysAdmin — Server `0.0.0.0:9050` & `9051` đã tự mở cho toàn mạng LAN.)*
 
 ---
 
@@ -75,14 +78,16 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
 
 ## 4. KỊCH BẢN DEMO HOÀN CHỈNH TRƯỚC HỘI ĐỒNG (4–6 PHÚT)
 
-### Màn 1: Quản trị Server trực tiếp từ Admin UI & Kết nối đa máy (1 phút)
+### Màn 1: Phân tách 4 vai trò (SysAdmin / Business Admin / Giảng viên / Sinh viên) & Giám sát Log 4 phân luồng (1.5 phút)
 - **Hành động:**
-  1. Trên Laptop 1, mở `DauChat.Client.UI.exe` và đăng nhập `admin` / `123456`.
-  2. Vào **Quản trị hệ thống** → tab **Giám sát Server**, kéo xuống khung **`Console Server (Live CMD)`**.
-  3. Lần lượt đăng nhập `gv_demo01` trên Laptop 2 và `2351220198` trên Laptop 3.
-  4. *(Tùy chọn)* Trên Laptop 1 (`admin`), tạo thử 1 tài khoản mới hoặc khóa/mở khóa tài khoản — ngay lập tức Laptop 2, 3 đồng bộ danh sách tài khoản mới mà không cần khởi động lại Server.
+  1. Trên Laptop 1, chạy `DauChat.Server.exe`, mở 2 phiên Client:
+     - Phiên **SysAdmin** (`sysadmin` / `123456`): mở thẳng vào màn hình **Server → Nhật ký Server (4 luồng)** *(không lẫn danh bạ chat, không lẫn quản lý lớp học)*.
+     - Phiên **Admin Nghiệp vụ** (`admin` / `123456`): chỉ hiện **Quản trị** (Tài khoản/Lớp/Phòng) & **Phòng chat**.
+  2. Lần lượt đăng nhập `gv_demo01` trên Laptop 2 và `2351220198` trên Laptop 3.
+  3. Trên cửa sổ `sysadmin`, thử chuyển đổi qua lại giữa 2 chế độ **`Bảng có cấu trúc`** (lọc theo 4 phân luồng `Bảo mật & SQL`, `Relay & Tệp Hybrid`, `Sức khỏe & Heartbeat`, `Hệ thống & GC` + mức độ `INFO/WARN/ERROR`) và **`Chia 4 khung (Live Tail 2×2)`**.
+  4. *(Tùy chọn)* Trên phiên `admin`, tạo thử 1 tài khoản mới hoặc khóa/mở khóa tài khoản — ngay lập tức `sysadmin` thấy bản ghi `AUDIT_METADATA_SYNC` / `SQLITE_*` xuất hiện trong luồng **Bảo mật & SQL** mà vẫn **ẩn nội dung tin nhắn riêng tư** của sinh viên/giảng viên.
 - **Điểm nhấn thuyết minh:**
-  - Khung **Console Server (Live CMD)** đọc trực tiếp luồng sự kiện từ cửa sổ lệnh `DauChat.Server` qua kênh TCP `9051` (tự làm mới mỗi 2 giây), hiển thị rõ từng máy kết nối `[HUB_PEER_ON]`, `[PKT:PresenceBroadcast]`, `[ZALO_SYNC]`.
+  - Tách biệt nhiệm vụ (Separation of Duties) chuẩn doanh nghiệp giữa **Business Admin** (`admin`) và **Infrastructure SysAdmin** (`sysadmin`), giải quyết triệt để vấn đề Heartbeat lặp gây rối CMD và bảo mật quyền riêng tư tin nhắn.
 
 ---
 
@@ -138,7 +143,7 @@ Toàn bộ tài khoản khởi tạo mặc định đều dùng mật khẩu: **
 | Lỗi thường gặp | Nguyên nhân | Cách xử lý nhanh |
 | :--- | :--- | :--- |
 | **"Không kết nối được tới máy chủ DAU Chat tại IP:9050"** | Sai IPv4 của Laptop 1, khác mạng Wi-Fi, hoặc Firewall chặn cổng `9050`/`9051`. | Chạy `ipconfig` trên Laptop 1 kiểm tra lại IPv4; chạy lệnh PowerShell quyền Admin:<br>`New-NetFirewallRule -DisplayName "DAU Chat Server (9050-9051)" -Direction Inbound -LocalPort 9050,9051 -Protocol TCP -Action Allow` |
-| **Admin UI báo `OFFLINE` ở khung `Console Server (Live CMD)`** | Cổng `9051` trên Laptop 1 đang bị Firewall chặn hoặc `DauChat.Server.exe` chưa chạy. | Đảm bảo mở cả 2 cổng `9050,9051` TCP trên Firewall Laptop 1 và kiểm tra dòng `[HYBRID_HUB] ... cổng 9051` trên console Server. |
+| **SysAdmin UI báo `OFFLINE` ở màn hình Nhật ký Server** | Cổng `9051` trên Laptop 1 đang bị Firewall chặn hoặc `DauChat.Server.exe` chưa chạy. | Đảm bảo mở cả 2 cổng `9050,9051` TCP trên Firewall Laptop 1 và kiểm tra dòng `[HYBRID_HUB] ... cổng 9051` trên console Server. |
 | **Chat / Tệp không thấy qua máy khác dù Server đang bật** | Máy Client vẫn đang kết nối vào `127.0.0.1` thay vì IP LAN của Laptop 1. | Ở màn hình Đăng nhập Client, bấm **`Máy chủ TCP`** và nhập đúng IPv4 của Laptop 1 (không để `127.0.0.1` trên Laptop 2/3/4). |
 | **Báo lỗi *"Tệp đã hết hạn trên bộ nhớ đệm Server..."*** | Cả máy gửi/máy từng tải đều đang Offline **VÀ** tệp chưa kịp đệm xong vào `HotCache` (hoặc đã quá TTL/bị dọn). | Kiểm tra Laptop 2 đã mở lại chưa (nếu mở lại sẽ tự phục hồi qua Tầng 1 Peer-Relay), hoặc vào **Lưu trữ & Đồng bộ** trên máy đang giữ tệp bấm **`Đẩy Hot-Cache`**. |
 | **Khởi động Server báo lỗi cổng `9050`/`9051` đang được sử dụng** | Phiên `DauChat.Server.exe` cũ vẫn còn chạy ngầm. | Mở Task Manager đóng `DauChat.Server.exe` cũ (hoặc chạy `taskkill /IM DauChat.Server.exe /F`) rồi mở lại. |

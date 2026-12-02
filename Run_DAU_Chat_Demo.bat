@@ -29,7 +29,7 @@ if errorlevel 1 goto :build_fail
 echo.
 echo [2/2] Chon che do chay Demo:
 echo   1. Chay Server + 1 Client (Man hinh Dang nhap) [Mac dinh]
-echo   2. Chay Server + 3 Client song song (Admin / Giang vien / Sinh vien)
+echo   2. Chay Server + 4 Client song song (SysAdmin / Admin / Giang vien / Sinh vien)
 echo   3. Chi chay 1 Client UI (Man hinh Dang nhap)
 echo   4. Chay bo kiem thu DauChat.SandboxTest (--tv2, --tv4, --tv5)
 echo   5. Chi chay DauChat.Server (Cong TCP 9050)
@@ -58,14 +58,16 @@ start "DAU Chat Client" "%CLIENT_EXE%" --reset-demo
 goto :done
 
 :opt2
-echo Dang khoi dong Server va 3 Client (Admin, Giang vien, Sinh vien)...
+echo Dang khoi dong Server va 4 Client (SysAdmin, Admin Nghiep vu, Giang vien, Sinh vien)...
 start "DAU Chat Server (TCP 9050)" "%SERVER_EXE%"
 timeout /t 2 /nobreak >nul
-start "DAU Chat - Admin" "%CLIENT_EXE%" --reset-demo --pos 30,40 --demo-user admin
+start "DAU Chat - SysAdmin (Server)" "%CLIENT_EXE%" --reset-demo --pos 20,30 --demo-user sysadmin
 timeout /t 1 /nobreak >nul
-start "DAU Chat - Giang vien" "%CLIENT_EXE%" --pos 110,90 --demo-user gv_demo01
+start "DAU Chat - Admin Nghiep vu" "%CLIENT_EXE%" --pos 110,75 --demo-user admin
 timeout /t 1 /nobreak >nul
-start "DAU Chat - Sinh vien" "%CLIENT_EXE%" --pos 190,140 --demo-user 2351220198
+start "DAU Chat - Giang vien" "%CLIENT_EXE%" --pos 200,120 --demo-user gv_demo01
+timeout /t 1 /nobreak >nul
+start "DAU Chat - Sinh vien" "%CLIENT_EXE%" --pos 290,165 --demo-user 2351220198
 goto :done
 
 :opt3

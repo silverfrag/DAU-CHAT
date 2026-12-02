@@ -55,9 +55,24 @@ internal sealed class LanHybridClient
         public string? StateJson { get; set; }
         public List<string>? AvailableSha256s { get; set; }
         public string[]? Lines { get; set; }
+        public List<ServerLogEntryDto>? LogEntries { get; set; }
         public string? LogFilePath { get; set; }
         public DateTime ServerTimeUtc { get; set; }
         public HubStatsDto? Stats { get; set; }
+    }
+
+    public sealed class ServerLogEntryDto
+    {
+        public long Seq { get; set; }
+        public DateTime TimestampUtc { get; set; }
+        public string TimeText { get; set; } = string.Empty;
+        public string Severity { get; set; } = "INFO";
+        public string Stream { get; set; } = "SystemGc";
+        public string Category { get; set; } = string.Empty;
+        public string Actor { get; set; } = "SERVER";
+        public string IpEndPoint { get; set; } = "local";
+        public string Message { get; set; } = string.Empty;
+        public string RawLine { get; set; } = string.Empty;
     }
 
     public sealed class HubStatsDto
@@ -202,6 +217,12 @@ internal sealed class LanHybridClient
 
     public async Task<(bool Ok, string[] Lines, HubStatsDto? Stats)> GetConsoleLogsAsync(string host, int hubPort, int maxLines = 250)
     {
+        var (ok, _, lines, stats) = await GetStructuredConsoleLogsAsync(host, hubPort, maxLines);
+        return (ok, lines, stats);
+    }
+
+    public async Task<(bool Ok, List<ServerLogEntryDto> Entries, string[] Lines, HubStatsDto? Stats)> GetStructuredConsoleLogsAsync(string host, int hubPort, int maxLines = 400)
+    {
         try
         {
             if (!IsConnected || !string.Equals(_host, host, StringComparison.OrdinalIgnoreCase) || _hubPort != hubPort)
@@ -213,18 +234,22 @@ internal sealed class LanHybridClient
             {
                 Op = "GET_CONSOLE_LOGS",
                 MaxLines = maxLines
-            }, timeoutMs: 1500);
+            }, timeoutMs: 1800);
 
-            if (resp is not null && resp.Header.Lines is not null)
+            if (resp is not null && (resp.Header.LogEntries is not null || resp.Header.Lines is not null))
             {
-                return (true, resp.Header.Lines, resp.Header.Stats);
+                return (
+                    true,
+                    resp.Header.LogEntries ?? new List<ServerLogEntryDto>(),
+                    resp.Header.Lines ?? Array.Empty<string>(),
+                    resp.Header.Stats);
             }
         }
         catch
         {
             // Bỏ qua nếu server chưa phản hồi
         }
-        return (false, Array.Empty<string>(), null);
+        return (false, new List<ServerLogEntryDto>(), Array.Empty<string>(), null);
     }
 
     public async Task<HubStatsDto?> GetHubStatsAsync(string? userId = null)

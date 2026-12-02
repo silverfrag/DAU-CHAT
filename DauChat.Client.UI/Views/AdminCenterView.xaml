@@ -31,7 +31,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center">
-                    <TextBlock Text="QUẢN TRỊ VIÊN HỆ THỐNG (ADMIN ONLY)"
+                    <TextBlock Text="QUẢN TRỊ NGHIỆP VỤ &amp; HỌC VỤ (ADMIN ONLY)"
                                FontSize="10.5"
                                FontWeight="Bold"
                                Foreground="{StaticResource DauRedTextBrush}"
@@ -44,7 +44,7 @@
                                Margin="0,2,0,0" />
                 </StackPanel>
 
-                <!-- 4 Tab con điều hướng phân hệ Admin -->
+                <!-- 3 Tab con điều hướng phân hệ Business Admin (tách riêng SysAdmin Server) -->
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
                     <RadioButton Content="Tài khoản &amp; RBAC"
                                  Style="{StaticResource FilterPillRadioStyle}"
@@ -62,13 +62,7 @@
                                  Style="{StaticResource FilterPillRadioStyle}"
                                  IsChecked="{Binding ActiveTab, Converter={StaticResource EnumEquals}, ConverterParameter=Rooms, Mode=OneWay}"
                                  Command="{Binding SwitchTabCommand}"
-                                 CommandParameter="Rooms"
-                                 Margin="0,0,8,0" />
-                    <RadioButton Content="Socket Server &amp; Log"
-                                 Style="{StaticResource FilterPillRadioStyle}"
-                                 IsChecked="{Binding ActiveTab, Converter={StaticResource EnumEquals}, ConverterParameter=ServerMonitoring, Mode=OneWay}"
-                                 Command="{Binding SwitchTabCommand}"
-                                 CommandParameter="ServerMonitoring" />
+                                 CommandParameter="Rooms" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -110,20 +104,20 @@
                     <Border Grid.Column="4" Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
                             <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource EmeraldSoftBrush}" HorizontalAlignment="Left">
-                                <Path Data="{StaticResource IconShieldCheck}" Stroke="{StaticResource EmeraldTextBrush}" StrokeThickness="1.9" Width="18" Height="18" Stretch="Uniform" />
+                                <Path Data="{StaticResource IconMessage}" Stroke="{StaticResource EmeraldTextBrush}" StrokeThickness="1.9" Width="18" Height="18" Stretch="Uniform" />
                             </Border>
-                            <TextBlock Text="{Binding OnlineClientsCount}" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,12,0,0" />
-                            <TextBlock Text="Client đang kết nối" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding TotalRoomsCount}" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,12,0,0" />
+                            <TextBlock Text="Phòng chat đang hoạt động" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
                         </StackPanel>
                     </Border>
 
                     <Border Grid.Column="6" Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
                             <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource DauRedSoftBrush}" HorizontalAlignment="Left">
-                                <Path Data="{StaticResource IconServer}" Stroke="{StaticResource DauRedTextBrush}" StrokeThickness="1.9" Width="18" Height="18" Stretch="Uniform" />
+                                <Path Data="{StaticResource IconLock}" Stroke="{StaticResource DauRedTextBrush}" StrokeThickness="1.9" Width="18" Height="18" Stretch="Uniform" />
                             </Border>
-                            <TextBlock Text="{Binding TotalBytesText}" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,12,0,0" />
-                            <TextBlock Text="{Binding PacketsTodayText, StringFormat='Lưu lượng TCP ({0} gói)'}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding LockedUsersCount}" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,12,0,0" />
+                            <TextBlock Text="Tài khoản đang tạm khóa" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -656,307 +650,6 @@
                                    Visibility="{Binding FilteredRooms.Count, Converter={StaticResource ZeroToVis}}" />
                     </StackPanel>
                 </Border>
-
-                <!-- TAB 4: SOCKET SERVER & GIÁM SÁT KẾT NỐI -->
-                <StackPanel infra:MotionBehavior.Preset="SlideUpFade" Visibility="{Binding ActiveTab, Converter={StaticResource EnumEqualsToVis}, ConverterParameter=ServerMonitoring}">
-                    <!-- Cấu hình TCP Endpoint & Lưu lượng Byte -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,20">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="1.3*" />
-                                <ColumnDefinition Width="20" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="Cấu hình TCP Socket Server" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <TextBlock Text="Thiết lập địa chỉ IP và cổng lắng nghe TCP, khởi động hoặc tạm dừng dịch vụ." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,12" />
-
-                                <StackPanel Orientation="Horizontal">
-                                    <StackPanel Width="180" Margin="0,0,10,0">
-                                        <TextBlock Text="Địa chỉ IP lắng nghe" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
-                                                 MinHeight="38"
-                                                 FontFamily="{StaticResource MonoFont}"
-                                                 Text="{Binding ServerListenIp, UpdateSourceTrigger=PropertyChanged}" />
-                                    </StackPanel>
-
-                                    <StackPanel Width="110" Margin="0,0,12,0">
-                                        <TextBlock Text="Cổng TCP" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                        <TextBox Style="{StaticResource ModernTextBoxStyle}"
-                                                 MinHeight="38"
-                                                 FontFamily="{StaticResource MonoFont}"
-                                                 Text="{Binding ServerListenPortText, UpdateSourceTrigger=PropertyChanged}" />
-                                    </StackPanel>
-
-                                    <Button VerticalAlignment="Bottom"
-                                            Style="{StaticResource PrimaryButtonStyle}"
-                                            MinHeight="38"
-                                            Padding="14,7"
-                                            Margin="0,0,8,0"
-                                            Command="{Binding ApplyServerConfigCommand}"
-                                            Content="Áp dụng &amp; Chạy" />
-
-                                    <Button VerticalAlignment="Bottom"
-                                            Style="{StaticResource SecondaryButtonStyle}"
-                                            MinHeight="38"
-                                            Padding="12,7"
-                                            Command="{Binding ToggleServerCommand}">
-                                        <Button.Content>
-                                            <TextBlock FontSize="12" FontWeight="SemiBold">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Text" Value="Bật Server" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsServerRunning}" Value="True">
-                                                                <Setter Property="Text" Value="Dừng Server" />
-                                                                <Setter Property="Foreground" Value="{StaticResource DangerTextBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </Button.Content>
-                                    </Button>
-                                </StackPanel>
-                            </StackPanel>
-
-                            <Border Grid.Column="2"
-                                    Background="{StaticResource SurfaceSubtleBrush}"
-                                    BorderBrush="{StaticResource BorderLightBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="12"
-                                    Padding="16"
-                                    VerticalAlignment="Center">
-                                <StackPanel>
-                                    <TextBlock Text="LƯU LƯỢNG TRUYỀN TẢI &amp; PHIÊN" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DauRedTextBrush}" />
-                                    <Grid Margin="0,8,0,0">
-                                        <TextBlock Text="{Binding TotalBytesText}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <Border HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8" Padding="9,4" Background="{StaticResource EmeraldSoftBrush}">
-                                            <TextBlock Text="{Binding ServerStatusSummary}" FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource EmeraldTextBrush}" />
-                                        </Border>
-                                    </Grid>
-                                    <TextBlock Text="{Binding BytesBreakdownText}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0" />
-                                    <TextBlock FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0">
-                                        <Run Text="{Binding LiveListenIp, Mode=OneWay}" />
-                                        <Run Text=":" />
-                                        <Run Text="{Binding LiveListenPort, Mode=OneWay}" />
-                                        <Run Text=" • Uptime: " />
-                                        <Run Text="{Binding ServerUptimeText, Mode=OneWay}" />
-                                    </TextBlock>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </Border>
-
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="20" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <!-- Client đang kết nối -->
-                        <Border Grid.Column="0"
-                                Background="{StaticResource SurfaceWhiteBrush}"
-                                BorderBrush="{StaticResource BorderSubtleBrush}"
-                                BorderThickness="1"
-                                CornerRadius="16">
-                            <StackPanel>
-                                <Border BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="0,0,0,1" Padding="20,16">
-                                    <Grid>
-                                        <StackPanel>
-                                            <TextBlock Text="Client đang trực tuyến" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                            <TextBlock Text="{Binding LiveListenPort, StringFormat='TCP Port {0} • Theo dõi Heartbeat 15s'}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
-                                        </StackPanel>
-                                        <Button HorizontalAlignment="Right"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                MinHeight="32"
-                                                Padding="11,5"
-                                                Content="Dọn PendingQueue"
-                                                Command="{Binding CleanupPendingQueueCommand}" />
-                                    </Grid>
-                                </Border>
-
-                                <ItemsControl ItemsSource="{Binding ConnectedClients}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="0,0,0,1" Padding="18,12">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel Grid.Column="0">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="8" Height="8" Fill="{Binding Status, Converter={StaticResource PresenceToBrush}}" VerticalAlignment="Center" />
-                                                            <TextBlock Text="{Binding Username}" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="8,0,0,0" />
-                                                            <TextBlock Text="{Binding IpEndPoint, StringFormat=' • {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
-                                                        </StackPanel>
-                                                        <TextBlock FontSize="10.5" Foreground="{StaticResource TextFaintBrush}" Margin="16,3,0,0">
-                                                            <Run Text="{Binding PacketsSent, StringFormat='Gửi: {0}', Mode=OneWay}" />
-                                                            <Run Text=" • " />
-                                                            <Run Text="{Binding PacketsReceived, StringFormat='Nhận: {0} gói', Mode=OneWay}" />
-                                                        </TextBlock>
-                                                    </StackPanel>
-                                                    <Button Grid.Column="1"
-                                                            Style="{StaticResource SecondaryButtonStyle}"
-                                                            MinHeight="30"
-                                                            Padding="10,4"
-                                                            FontSize="11"
-                                                            Foreground="{StaticResource DangerTextBrush}"
-                                                            Content="Ngắt phiên"
-                                                            Command="{Binding DataContext.KickClientCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                            CommandParameter="{Binding}" />
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <TextBlock Text="Chưa có client nào kết nối trực tuyến."
-                                           Margin="20,24"
-                                           HorizontalAlignment="Center"
-                                           FontSize="12"
-                                           Foreground="{StaticResource TextFaintBrush}"
-                                           Visibility="{Binding ConnectedClients.Count, Converter={StaticResource ZeroToVis}}" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Nhật ký kết nối Server -->
-                        <Border Grid.Column="2"
-                                Background="{StaticResource SurfaceWhiteBrush}"
-                                BorderBrush="{StaticResource BorderSubtleBrush}"
-                                BorderThickness="1"
-                                CornerRadius="16">
-                            <StackPanel>
-                                <Border BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="0,0,0,1" Padding="20,16">
-                                    <Grid>
-                                        <StackPanel>
-                                            <TextBlock Text="Nhật ký kết nối Socket" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                            <TextBlock Text="Ghi nhận kết nối, PacketAck, từ chối khóa &amp; ngắt phiên" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" />
-                                        </StackPanel>
-                                        <Button HorizontalAlignment="Right"
-                                                Style="{StaticResource IconButtonStyle}"
-                                                Width="32" Height="32"
-                                                Command="{Binding RefreshCommand}"
-                                                ToolTip="Làm mới log kết nối">
-                                            <Path Data="{StaticResource IconRefresh}" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.9" Width="14" Height="14" Stretch="Uniform" />
-                                        </Button>
-                                    </Grid>
-                                </Border>
-
-                                <ItemsControl ItemsSource="{Binding ConnectionLogs}" Padding="16,12">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{StaticResource SurfaceSubtleBrush}"
-                                                    CornerRadius="10"
-                                                    Padding="12,9"
-                                                    Margin="0,0,0,8">
-                                                <StackPanel>
-                                                    <Grid>
-                                                        <TextBlock Text="{Binding EventType}"
-                                                                   FontFamily="{StaticResource MonoFont}"
-                                                                   FontSize="10.5"
-                                                                   FontWeight="Bold"
-                                                                   Foreground="{StaticResource DauRedTextBrush}" />
-                                                        <TextBlock HorizontalAlignment="Right"
-                                                                   Text="{Binding IpEndPoint}"
-                                                                   FontFamily="{StaticResource MonoFont}"
-                                                                   FontSize="10.5"
-                                                                   Foreground="{StaticResource TextFaintBrush}" />
-                                                    </Grid>
-                                                    <TextBlock Text="{Binding Description}"
-                                                               FontSize="12"
-                                                               Foreground="{StaticResource TextBodyBrush}"
-                                                               TextWrapping="Wrap"
-                                                               Margin="0,4,0,0" />
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-
-                    <!-- Live CMD Server Console -->
-                    <Border Background="{StaticResource SurfaceWhiteBrush}"
-                            BorderBrush="{StaticResource BorderSubtleBrush}"
-                            BorderThickness="1"
-                            CornerRadius="16">
-                        <StackPanel>
-                            <Border BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="0,0,0,1" Padding="20,14">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <StackPanel>
-                                            <TextBlock Text="Console Server (Live CMD)"
-                                                       FontSize="14.5"
-                                                       FontWeight="Bold"
-                                                       Foreground="{StaticResource TextPrimaryBrush}" />
-                                            <TextBlock Text="Đọc trực tiếp luồng nhật ký từ cửa sổ lệnh DauChat.Server qua TCP"
-                                                       FontSize="11"
-                                                       Foreground="{StaticResource TextMutedBrush}"
-                                                       Margin="0,2,0,0" />
-                                        </StackPanel>
-                                        <Border Margin="14,0,0,0"
-                                                Padding="10,4"
-                                                CornerRadius="10"
-                                                VerticalAlignment="Center"
-                                                Background="#ECFDF5">
-                                            <TextBlock Text="{Binding ServerLogSourceBadge}"
-                                                       FontFamily="{StaticResource MonoFont}"
-                                                       FontSize="10.5"
-                                                       FontWeight="Bold"
-                                                       Foreground="#047857" />
-                                        </Border>
-                                    </StackPanel>
-
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <CheckBox Content="Tự động cập nhật (2s)"
-                                                  IsChecked="{Binding AutoRefreshServerLog}"
-                                                  VerticalAlignment="Center"
-                                                  Margin="0,0,12,0"
-                                                  FontSize="12"
-                                                  Foreground="{StaticResource TextBodyBrush}" />
-                                        <Button Style="{StaticResource SecondaryButtonStyle}"
-                                                MinHeight="30"
-                                                Padding="12,4"
-                                                Margin="0,0,8,0"
-                                                FontSize="11.5"
-                                                Content="Sao chép"
-                                                Command="{Binding CopyServerLogCommand}" />
-                                        <Button Style="{StaticResource IconButtonStyle}"
-                                                Width="32" Height="32"
-                                                Command="{Binding RefreshServerConsoleCommand}"
-                                                ToolTip="Đọc lại log CMD Server ngay">
-                                            <Path Data="{StaticResource IconRefresh}" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.9" Width="14" Height="14" Stretch="Uniform" />
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-
-                            <Border Background="#0F172A"
-                                    CornerRadius="0,0,16,16"
-                                    Padding="14,12">
-                                <TextBox Text="{Binding ServerConsoleText, Mode=OneWay}"
-                                         IsReadOnly="True"
-                                         AcceptsReturn="True"
-                                         TextWrapping="NoWrap"
-                                         VerticalScrollBarVisibility="Auto"
-                                         HorizontalScrollBarVisibility="Auto"
-                                         MinHeight="240"
-                                         MaxHeight="360"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         Foreground="#E2E8F0"
-                                         CaretBrush="#E2E8F0"
-                                         FontFamily="Consolas"
-                                         FontSize="12" />
-                            </Border>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
             </StackPanel>
         </ScrollViewer>
     </Grid>

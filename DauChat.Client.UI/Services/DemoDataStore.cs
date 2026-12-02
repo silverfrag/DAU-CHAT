@@ -72,7 +72,7 @@ internal sealed class DemoDataStore
         public bool HasChanges { get; init; }
     }
 
-    private const int CurrentSchemaVersion = 4;
+    private const int CurrentSchemaVersion = 5;
     private const string JoinCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -1399,13 +1399,30 @@ internal sealed class DemoDataStore
             new DemoAccountRecord
             {
                 Password = "123456",
+                AvatarBgHex = "#EEF2FF",
+                AvatarFgHex = "#4338CA",
+                User = new UserDto
+                {
+                    UserId = "u_sysadmin_demo",
+                    Username = "sysadmin",
+                    FullName = "Kỹ sư Vận hành Server (SysAdmin)",
+                    Email = "sysadmin@dau.edu.vn",
+                    Role = UserRole.System,
+                    Status = AccountStatus.Active,
+                    Presence = PresenceStatus.Online,
+                    LastSeenAtUtc = DateTime.UtcNow
+                }
+            },
+            new DemoAccountRecord
+            {
+                Password = "123456",
                 AvatarBgHex = "#FEF2F2",
                 AvatarFgHex = "#CB0914",
                 User = new UserDto
                 {
                     UserId = "u_admin_demo",
                     Username = "admin",
-                    FullName = "Trần Quang Dũng (Demo)",
+                    FullName = "Trần Quang Dũng (Admin Nghiệp vụ)",
                     Email = "admin.demo@dau.edu.vn",
                     Role = UserRole.Admin,
                     Status = AccountStatus.Active,

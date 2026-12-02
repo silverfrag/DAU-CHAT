@@ -433,6 +433,7 @@ internal sealed class DemoAuthRoomService : IAuthRoomService
         {
             var acc = _store.FindAccountById(userId);
             if (acc is null) return OperationResult.Fail("Không tìm thấy tài khoản.");
+            if (acc.User.Role == UserRole.System) return OperationResult.Fail("Không thể khóa tài khoản SysAdmin (Vận hành Server).");
             acc.User.Status = AccountStatus.Locked;
             acc.User.LockReason = string.IsNullOrWhiteSpace(reason) ? "Quản trị viên tạm khóa" : reason.Trim();
             acc.User.Presence = PresenceStatus.Offline;
@@ -483,6 +484,10 @@ internal sealed class DemoAuthRoomService : IAuthRoomService
         {
             var acc = _store.FindAccountById(userId);
             if (acc is null) return OperationResult.Fail("Không tìm thấy tài khoản.");
+            if (acc.User.Role == UserRole.System || role == UserRole.System)
+            {
+                return OperationResult.Fail("Vai trò SysAdmin được bảo vệ cố định ở tầng hạ tầng Server.");
+            }
             acc.User.Role = role;
             var (bg, fg) = ResolveToneForRole(role);
             acc.AvatarBgHex = bg;
@@ -1184,6 +1189,7 @@ internal sealed class DemoAuthRoomService : IAuthRoomService
 
     private static (string Bg, string Fg) ResolveToneForRole(UserRole role) => role switch
     {
+        UserRole.System => ("#EEF2FF", "#4338CA"),
         UserRole.Admin => ("#FEF2F2", "#CB0914"),
         UserRole.GiangVien => ("#1E293B", "#FFFFFF"),
         _ => ("#EFF6FF", "#1D4ED8")

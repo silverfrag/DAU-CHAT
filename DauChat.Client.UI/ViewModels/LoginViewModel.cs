@@ -51,13 +51,23 @@ public sealed class LoginViewModel : ObservableObject
             },
             new()
             {
-                Label = "Quản trị viên",
+                Label = "Quản trị Nghiệp vụ",
                 RoleTag = "Admin",
                 Username = "admin",
                 Password = "123456",
-                Note = "Trần Quang Dũng • Ban Quản trị",
+                Note = "Trần Quang Dũng • Tài khoản/Lớp/Phòng",
                 BadgeBgHex = "#FEF2F2",
                 BadgeFgHex = "#CB0914"
+            },
+            new()
+            {
+                Label = "Vận hành Server",
+                RoleTag = "SysAdmin",
+                Username = "sysadmin",
+                Password = "123456",
+                Note = "Kỹ sư Hạ tầng • Log & TCP Server",
+                BadgeBgHex = "#EEF2FF",
+                BadgeFgHex = "#4338CA"
             },
             new()
             {
@@ -222,6 +232,7 @@ public sealed class LoginViewModel : ObservableObject
         {
             Process.Start(new ProcessStartInfo(exePath, "--demo-user gv_demo01 --pos 150,54") { UseShellExecute = true });
             Process.Start(new ProcessStartInfo(exePath, "--demo-user admin --pos 276,90") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(exePath, "--demo-user sysadmin --pos 402,126") { UseShellExecute = true });
         }
 
         if (Application.Current?.MainWindow is { } win)
